@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from mockupforge.engine import (
@@ -8,8 +9,9 @@ from mockupforge.engine import (
     composite_mockup,
     prepare_design_canvas,
     recolor_product,
+    validate_quad,
 )
-from mockupforge.models import RenderOptions
+from mockupforge.models import ArtLayer, RenderOptions
 from mockupforge.templates import TEMPLATES, create_sample_design, get_template_assets
 
 
@@ -144,3 +146,57 @@ def test_all_five_product_templates_composite_cleanly():
         # Design must visibly alter a substantial number of pixels on every template
         diff_pixels = (np.abs(rendered - blank).sum(axis=-1) > 15).sum()
         assert diff_pixels > 2000, f"Template {tid} showed too few changed pixels ({diff_pixels})"
+
+
+def test_every_template_takes_on_the_chosen_color():
+    for tid in TEMPLATES:
+        assets = get_template_assets(tid, size=400)
+        out = np.asarray(recolor_product(assets.base_rgb, assets.product_mask, "#B5563E", assets.recolor_reference))
+        inside = out[np.asarray(assets.product_mask) == 255].astype(float)
+        assert abs(np.median(inside[:, 0]) - 0xB5) < 45, f"{tid} does not show the color"
+
+
+def test_large_scale_and_shift_never_leave_the_surface_or_fail():
+    dot = Image.new("RGBA", (50, 50), (255, 0, 0, 255))
+    big = np.asarray(prepare_design_canvas(dot, 200, 100, fit="cover", scale=2.5))
+    assert big.shape == (100, 200, 4) and big[..., 3].min() == 255
+    away = np.asarray(prepare_design_canvas(dot, 200, 100, scale=0.2, offset_x=-1.0))
+    assert away[..., 3].max() == 0
+
+
+def test_soft_edges_are_not_darkened():
+    white = Image.new("RGBA", (120, 120), (0, 0, 0, 0))  # Transparent pixels are black, as in most PNG files
+    ImageDraw.Draw(white).rectangle((30, 30, 89, 89), fill=(255, 255, 255, 255))
+    moved = np.asarray(apply_displacement_map(white, np.full((120, 120), 0.7, dtype=np.float32), strength_px=3.7))
+    visible = moved[moved[..., 3] > 20]
+    assert (visible[:, 3] < 250).any() and visible[:, :3].min() > 240
+
+
+def test_layers_are_drawn_in_order_with_visibility_and_opacity():
+    red, blue = (Image.new("RGBA", (50, 50), c) for c in ((255, 0, 0, 255), (0, 0, 255, 255)))
+    opts = RenderOptions(canvas_size=300, shadow_opacity=0, highlight_opacity=0, displacement_strength=0)
+
+    def center(*layers):
+        return np.asarray(composite_mockup("poster", list(layers), opts))[150, 150].astype(int)
+
+    assert center(ArtLayer(red), ArtLayer(blue))[2] > 240
+    assert center(ArtLayer(blue), ArtLayer(red))[0] > 240
+    assert center(ArtLayer(red), ArtLayer(blue, visible=False))[0] > 240
+    mixed = center(ArtLayer(red), ArtLayer(blue, opacity=0.5))
+    assert 110 < mixed[0] < 145 and 110 < mixed[2] < 145
+
+
+@pytest.mark.parametrize(
+    "quad",
+    [
+        ((0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)),  # On one line
+        ((0.3, 0.3), (0.7, 0.7), (0.7, 0.3), (0.3, 0.7)),  # Crossed
+        ((0.7, 0.3), (0.3, 0.3), (0.3, 0.7), (0.7, 0.7)),  # Mirrored
+        ((0.3, 0.3), (0.7, 0.3), (0.4, 0.4), (0.3, 0.7)),  # Dented
+        ((float("nan"), 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+        ((-1e9, 0.0), (1e9, 0.0), (1e9, 1.0), (0.0, 1.0)),
+    ],
+)
+def test_impossible_corners_are_refused(quad):
+    with pytest.raises(ValueError):
+        validate_quad(quad)

@@ -1,5 +1,7 @@
-# MockupForge — Privacy Policy
+# Privacy
 
-- **100% Offline:** MockupForge runs locally on `127.0.0.1` and never uploads your artwork or product images to any external server.
-- **Zero Accounts & Zero Telemetry:** No login, no tracking, no analytics.
-- **Non-Destructive:** Source design files are only read in memory and never overwritten.
+- MockupForge runs on your computer and sends no artwork, photos or usage data anywhere.
+- There are no accounts, statistics or tracking.
+- Added artwork stays in memory until the program ends. A finished batch is kept in a temporary file until then.
+- Templates you save are stored on your computer, see the [user guide](USER_GUIDE.md#where-data-is-stored). Deleting a template deletes its files.
+- The browser remembers the language and theme.

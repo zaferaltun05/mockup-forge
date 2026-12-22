@@ -1,12 +1,14 @@
 import hashlib
 import io
 import zipfile
+
+import numpy as np
 from PIL import Image
 
-from mockupforge.batch import run_batch_matrix
-from mockupforge.engine import composite_mockup, export_image_bytes
+from mockupforge.batch import ORIGINAL_COLOR, run_batch_matrix
+from mockupforge.engine import composite_mockup, export_image_bytes, render_size_for
 from mockupforge.models import EXPORT_PRESETS, RenderOptions
-from mockupforge.templates import create_sample_design
+from mockupforge.templates import TEMPLATES, create_sample_design
 
 
 def test_high_res_exports_and_dpi_metadata():
@@ -33,6 +35,57 @@ def test_high_res_exports_and_dpi_metadata():
     webp_img = Image.open(io.BytesIO(webp_bytes))
     assert webp_img.size == (2048, 2048)
     assert webp_img.format == "WEBP"
+    assert webp_img.getexif()[0x011A] == 300
+
+
+def test_exports_are_rendered_in_full_size_and_keep_the_product_whole():
+    for preset in EXPORT_PRESETS.values():
+        for spec in TEMPLATES.values():
+            assert render_size_for(preset, spec, "extend") >= min(preset.width, preset.height)
+            assert render_size_for(preset, spec, "crop") >= max(preset.width, preset.height)
+
+    # A 4:3 listing from a square template: extending keeps the hem, cropping cuts it off.
+    listing = EXPORT_PRESETS["etsy_listing"]
+    rows = np.zeros((900, 900, 3), dtype=np.uint8)
+    rows[:20], rows[-20:] = (255, 0, 0), (0, 0, 255)
+    for framing, expected in (("extend", True), ("crop", False)):
+        out = np.asarray(Image.open(io.BytesIO(export_image_bytes(Image.fromarray(rows), listing, framing))))
+        assert out.shape == (2025, 2700, 3)
+        assert bool(out[2, 1350, 0] > 200 and out[-3, 1350, 2] > 200) is expected
+
+
+def test_batch_keeps_designs_with_the_same_name_and_reports_failures():
+    art = Image.new("RGBA", (60, 60), (200, 30, 30, 255))
+
+    def broken():
+        raise ValueError("bad_image")
+
+    seen = []
+    summary, data = run_batch_matrix(
+        [("çiçek", art), ("çiçek", art), ("kırık", broken)],
+        ["poster"],
+        [ORIGINAL_COLOR],
+        RenderOptions(),
+        EXPORT_PRESETS["web_preview"],
+        on_item=lambda s: seen.append(s.completed + s.failed),
+    )
+    assert (summary.completed, summary.failed, seen) == (2, 1, [1, 2, 3])
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert names == ["çiçek_poster_original.png", "çiçek_poster_original_001.png"]
+
+
+def test_batch_can_be_stopped():
+    done = []
+    summary, _ = run_batch_matrix(
+        [("a", create_sample_design(200))],
+        ["poster", "tote"],
+        ["#F3F1EC", "#1F3552"],
+        RenderOptions(),
+        EXPORT_PRESETS["web_preview"],
+        on_item=done.append,
+        should_stop=lambda: len(done) == 1,
+    )
+    assert summary.cancelled and summary.completed == 1 and summary.total == 4
 
 
 def test_batch_matrix_zip_and_non_destructive_disk_export(tmp_path):

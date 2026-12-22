@@ -1,11 +1,11 @@
 # Third-Party Notices
 
-MockupForge relies on the following open-source Python packages:
+MockupForge does not include third-party code, fonts or pictures. The product templates, the emblem and the logo were made for this project.
 
-| Package | License | Purpose |
+It uses these packages, which are installed separately and bring their own license texts:
+
+| Package | License | Project |
 |---|---|---|
-| `Pillow` | MIT-CMU | Image I/O, perspective transform, Lanczos resizing, PNG/JPEG/WebP encoding + DPI headers |
-| `NumPy` | BSD-3-Clause | Homography linear algebra, cylindrical & displacement pixel remapping, luminance-preserving recoloring |
-| `pytest` (dev) | MIT | Automated pixel-level and API integration testing |
-
-All dependencies use permissive open-source licenses compatible with MockupForge's MIT license.
+| Pillow | MIT-CMU | https://python-pillow.github.io |
+| NumPy | BSD-3-Clause | https://numpy.org |
+| pytest (development) | MIT | https://pytest.org |

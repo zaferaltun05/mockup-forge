@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .models import TemplateSpec
 
@@ -14,9 +15,16 @@ class TemplateAssets:
     base_rgb: Image.Image  # Neutral studio photo + white/light product with realistic shading
     product_mask: Image.Image  # L mode (0..255) mask of recolorable/clippable product body
     placement_mask: Image.Image  # L mode (0..255) mask where artwork is allowed to appear
-    displacement: np.ndarray  # float32 (H, W) in [0.0, 1.0], 0.5 = neutral
-    shadow_map: np.ndarray  # float32 (H, W) in [0.0, 1.0], 1.0 = no shadow, <1.0 = crease/fold shadow
-    highlight_map: np.ndarray  # float32 (H, W) in [0.0, 1.0], 0.0 = no highlight, >0 = specular/rim
+    displacement: np.ndarray  # (H, W) in [0.0, 1.0], 0.5 = neutral
+    shadow_map: np.ndarray  # (H, W) in [0.0, 1.0], 1.0 = no shadow, <1.0 = crease/fold shadow
+    highlight_map: np.ndarray  # (H, W) in [0.0, 1.0], 0.0 = no highlight, >0 = specular/rim
+    recolor_reference: float = 238.0  # Brightness of the unshaded product; a new color appears unchanged there
+
+    def __post_init__(self) -> None:
+        # Half precision is enough for the maps and halves what a large render keeps in memory.
+        self.displacement = self.displacement.astype(np.float16)
+        self.shadow_map = self.shadow_map.astype(np.float16)
+        self.highlight_map = self.highlight_map.astype(np.float16)
 
 
 TEMPLATES: dict[str, TemplateSpec] = {
@@ -41,6 +49,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         default_curvature=0.34,
         default_color="#F6F5F2",
         supports_recolor=True,
+        has_folds=False,
         description_en="11oz studio ceramic mug with cylindrical surface wrap and glossy highlight.",
         description_tr="Silindirik yüzey bükümü ve parlak ışık yansımalı seramik kupa.",
     ),
@@ -65,6 +74,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         default_curvature=0.0,
         default_color="#2A2623",
         supports_recolor=True,
+        has_folds=False,
         description_en="Gallery wall frame in 3D perspective with matte border and glass sheen.",
         description_tr="3B perspektifte galeri duvar çerçevesi, paspartu ve cam yansıması.",
     ),
@@ -190,14 +200,8 @@ def _render_mug(size: int) -> TemplateAssets:
 
     full_mask = body_mask.copy()
     hdraw = ImageDraw.Draw(full_mask)
-    # Ceramic C-handle on right side
-    hdraw.arc(
-        (0.58 * s, 0.30 * s, 0.87 * s, 0.72 * s),
-        start=-88,
-        end=88,
-        fill=255,
-        width=max(8, int(0.055 * s)),
-    )
+    # Ceramic C-handle on the right side; both ends run into the body
+    hdraw.arc((0.55 * s, 0.32 * s, 0.86 * s, 0.72 * s), start=-110, end=110, fill=255, width=max(8, int(0.052 * s)))
     full_mask = full_mask.filter(ImageFilter.GaussianBlur(1.0))
 
     bg = _apply_drop_shadow(bg, full_mask, (int(0.018 * s), int(0.03 * s)), int(0.032 * s), 0.28)
@@ -210,7 +214,10 @@ def _render_mug(size: int) -> TemplateAssets:
     spec = np.exp(-((xx - 0.34) / 0.042) ** 2) * np.clip(1.0 - ((yy - 0.52) / 0.34) ** 4, 0.0, 1.0) * 0.65
 
     disp = np.full((s, s), 0.5, dtype=np.float32)
-    shadow_map = cyl_curve.astype(np.float32)
+    # The handle is a round tube: brightest along its center line, darker towards both edges
+    ring = np.sqrt(((xx - 0.705) / 0.155) ** 2 + ((yy - 0.52) / 0.20) ** 2)
+    tube = np.clip(0.95 - 0.30 * ((ring - 0.85) / 0.17) ** 2 - 0.10 * (yy - 0.32) / 0.40, 0.58, 1.0)
+    shadow_map = np.where(xx > 0.69, tube, cyl_curve).astype(np.float32)
     highlight_map = spec.astype(np.float32)
 
     m = (np.asarray(full_mask, dtype=np.float32) / 255.0)[..., None]
@@ -286,22 +293,24 @@ def _render_poster(size: int) -> TemplateAssets:
     inner_mat = [(0.23 * s, 0.15 * s), (0.75 * s, 0.11 * s), (0.80 * s, 0.85 * s), (0.20 * s, 0.89 * s)]
     art_quad = [(0.25 * s, 0.17 * s), (0.74 * s, 0.13 * s), (0.78 * s, 0.83 * s), (0.22 * s, 0.87 * s)]
 
-    frame_mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(frame_mask).polygon(outer_frame, fill=255)
+    def smooth_polygon(points: list[tuple[float, float]]) -> Image.Image:
+        # Drawn at double size and reduced, because ImageDraw does not smooth slanted edges
+        big = Image.new("L", (2 * s, 2 * s), 0)
+        ImageDraw.Draw(big).polygon([(2 * x, 2 * y) for x, y in points], fill=255)
+        return big.resize((s, s), Image.Resampling.BOX)
+
+    frame_mask = smooth_polygon(outer_frame)
+    mat_mask = smooth_polygon(inner_mat)
+    placement_mask = smooth_polygon(art_quad)
     bg = _apply_drop_shadow(bg, frame_mask, (int(0.025 * s), int(0.028 * s)), int(0.032 * s), 0.34)
 
     # Recolorable mask is the outer frame border only
-    recolor_mask = frame_mask.copy()
-    ImageDraw.Draw(recolor_mask).polygon(inner_mat, fill=0)
-
-    placement_mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(placement_mask).polygon(art_quad, fill=255)
+    recolor_mask = ImageChops.subtract(frame_mask, mat_mask)
 
     # Render frame + white mat onto backdrop
     canvas = Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8), mode="RGB")
-    draw = ImageDraw.Draw(canvas)
-    draw.polygon(outer_frame, fill=(42, 38, 35))
-    draw.polygon(inner_mat, fill=(246, 244, 240))
+    canvas.paste((42, 38, 35), mask=frame_mask)
+    canvas.paste((246, 244, 240), mask=mat_mask)
 
     yy, xx = np.mgrid[0:s, 0:s].astype(np.float32) / s
     # Subtle diagonal gallery glass sheen
@@ -318,6 +327,7 @@ def _render_poster(size: int) -> TemplateAssets:
         displacement=disp,
         shadow_map=shadow_map,
         highlight_map=highlight_map,
+        recolor_reference=38.5,  # The frame is drawn dark
     )
 
 
@@ -357,20 +367,33 @@ def _render_pillow(size: int) -> TemplateAssets:
     )
 
 
-@lru_cache(maxsize=16)
+_BUILDERS = {
+    "tshirt": _render_tshirt,
+    "mug": _render_mug,
+    "tote": _render_tote,
+    "poster": _render_poster,
+    "pillow": _render_pillow,
+}
+
+
 def get_template_assets(template_id: str, size: int = 1000) -> TemplateAssets:
-    builders = {
-        "tshirt": _render_tshirt,
-        "mug": _render_mug,
-        "tote": _render_tote,
-        "poster": _render_poster,
-        "pillow": _render_pillow,
-    }
-    if template_id not in builders:
-        raise ValueError(f"Unknown template '{template_id}'. Available: {', '.join(builders)}")
-    return builders[template_id](size)
+    if template_id not in _BUILDERS:
+        raise ValueError(f"Unknown template '{template_id}'. Available: {', '.join(_BUILDERS)}")
+    # Previews stay cached; a large render keeps hundreds of megabytes, so only the last one is held.
+    return _small_assets(template_id, size) if size <= 1000 else _large_assets(template_id, size)
 
 
+@lru_cache(maxsize=12)
+def _small_assets(template_id: str, size: int) -> TemplateAssets:
+    return _BUILDERS[template_id](size)
+
+
+@lru_cache(maxsize=1)
+def _large_assets(template_id: str, size: int) -> TemplateAssets:
+    return _BUILDERS[template_id](size)
+
+
+@lru_cache(maxsize=4)
 def create_sample_design(size: int = 800) -> Image.Image:
     """Create a crisp transparent PNG studio emblem so users can test immediately."""
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))

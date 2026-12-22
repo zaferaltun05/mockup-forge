@@ -1,491 +1,585 @@
-const state = {
-  lang: "en",
-  theme: "light",
-  catalogs: {},
-  templates: [],
-  presets: [],
-  swatches: [],
-  activeTemplateId: "tshirt",
-  designB64: null,
-  designName: "sample-emblem.png",
-  batchDesigns: [],
-  quad: null,
+import {
+  $, ApiError, Picture, Stage, loadCatalogs, limits, loadImage, locale, localName, notify, notifyError, request,
+  saveResponse, saveUrl, t, translatePage, withPictures
+} from "./common.js";
+import { initCreator, renderCreator } from "./creator.js";
+
+const SAMPLE_NAME = "sample-emblem.png";
+const EXTENSIONS = { PNG: "png", JPEG: "jpg", WEBP: "webp" };
+
+const newLayer = (picture) => ({
+  picture, // null: the built-in emblem
+  visible: true,
+  opacity: 1,
   fit: "contain",
   align_x: "center",
   align_y: "center",
   scale: 0.88,
   rotation_deg: 0,
-  curvature: 0.0,
-  displacement_strength: 8.0,
-  shadow_opacity: 0.55,
-  highlight_opacity: 0.30,
-  product_color: "#F3F1EC",
+  offset_x: 0,
+  offset_y: 0
+});
+
+export const state = {
+  theme: "light",
+  templates: [],
+  presets: [],
+  swatches: [],
+  templateId: "tshirt",
+  layers: [newLayer(null)], // Bottom first
+  selected: 0,
+  color: null, // null: the product as it is
+  curvature: 0,
+  displacement: 8,
+  shadow: 0.55,
+  highlight: 0.3,
+  show: { color: true, shadow: true, highlight: true },
   split: 100,
-  showHandles: true,
-  afterImg: null,
-  beforeImg: null,
-  draggingHandle: -1
+  after: null,
+  before: null,
+  batchPictures: [],
+  jobId: null
 };
 
-const canvas = document.getElementById("stage-canvas");
-const ctx = canvas.getContext("2d");
+const template = () => state.templates.find((x) => x.id === state.templateId) ?? state.templates[0];
+const layer = () => state.layers[state.selected];
 
-function notify(msg) {
-  const el = document.getElementById("toast");
-  el.textContent = msg;
-  el.hidden = false;
-  clearTimeout(notify._t);
-  notify._t = setTimeout(() => (el.hidden = true), 3000);
-}
-
-function t(key) {
-  return state.catalogs[state.lang]?.[key] ?? state.catalogs.en?.[key] ?? key;
-}
-
-function applyTranslations() {
-  document.documentElement.lang = state.lang;
-  document.querySelectorAll("[data-i18n]").forEach((el) => {
-    const key = el.getAttribute("data-i18n");
-    el.textContent = t(key);
-  });
-  document.getElementById("btn-lang").textContent = state.lang === "en" ? "TR" : "EN";
-  document.getElementById("btn-theme").textContent = state.theme === "light" ? t("theme.dark") : t("theme.light");
-  renderTemplateList();
-}
-
-function getActiveTemplate() {
-  return state.templates.find((x) => x.id === state.activeTemplateId) || state.templates[0];
-}
-
-function renderTemplateList() {
-  const list = document.getElementById("template-list");
-  list.innerHTML = "";
-  for (const tpl of state.templates) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `tpl-card${tpl.id === state.activeTemplateId ? " active" : ""}`;
-    const name = state.lang === "tr" ? tpl.name_tr : tpl.name_en;
-    btn.innerHTML = `<img src="/api/template/${tpl.id}/thumb" alt="${name}" /><span class="tpl-name">${name}</span>`;
-    btn.onclick = () => selectTemplate(tpl.id);
-    list.appendChild(btn);
+function remember(key, value) {
+  try {
+    localStorage.setItem(`mockupforge.${key}`, value);
+  } catch {
+    // Storage can be switched off in the browser; the choice then lasts until the page is closed.
   }
 }
 
-function selectTemplate(id) {
-  state.activeTemplateId = id;
-  const tpl = getActiveTemplate();
-  state.quad = tpl.default_quad.map((p) => [...p]);
+function recall(key) {
+  try {
+    return localStorage.getItem(`mockupforge.${key}`);
+  } catch {
+    return null;
+  }
+}
+
+// --- Preview --------------------------------------------------------------------------------------
+
+const stage = new Stage($("stage-canvas"), {
+  changed: () => requestRender(),
+  paint(ctx, width, height) {
+    if (!state.after) return;
+    const splitX = Math.round((state.split / 100) * width);
+    ctx.drawImage(state.before, 0, 0, width, height);
+    if (splitX > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, height);
+      ctx.clip();
+      ctx.drawImage(state.after, 0, 0, width, height);
+      ctx.restore();
+    }
+    if (state.split < 100) {
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent");
+      ctx.fillRect(splitX - 1.5, 0, 3, height);
+    }
+  }
+});
+
+function renderBody() {
+  return {
+    template_id: state.templateId,
+    layers: state.layers.map(({ picture, ...placement }) => ({ ...placement, asset_id: picture?.id ?? "sample" })),
+    quad: stage.quad,
+    curvature: state.curvature,
+    displacement_strength: state.displacement,
+    shadow_opacity: state.show.shadow ? state.shadow : 0,
+    highlight_opacity: state.show.highlight ? state.highlight : 0,
+    product_color: state.show.color ? state.color : null
+  };
+}
+
+const layerPictures = () => state.layers.map((x) => x.picture);
+
+// One preview is computed at a time. Changes made meanwhile lead to one more run with the latest values.
+let rendering = false;
+let renderAgain = false;
+async function requestRender() {
+  if (rendering) {
+    renderAgain = true;
+    return;
+  }
+  rendering = true;
+  $("stage-canvas").setAttribute("aria-busy", "true");
+  try {
+    do {
+      renderAgain = false;
+      const res = await withPictures(layerPictures(), () => request("POST", "/api/render", renderBody()));
+      const data = await res.json();
+      const [after, before] = await Promise.all([loadImage(data.image_b64), loadImage(data.before_b64)]);
+      Object.assign(state, { after, before });
+      stage.resize(data.width, data.height);
+      stage.draw();
+    } while (renderAgain);
+  } catch (err) {
+    notifyError(err);
+  } finally {
+    rendering = false;
+    $("stage-canvas").setAttribute("aria-busy", "false");
+  }
+}
+
+// --- Templates and colors ---------------------------------------------------------------------------
+
+export function selectTemplate(id) {
+  state.templateId = state.templates.some((x) => x.id === id) ? id : state.templates[0].id;
+  const tpl = template();
+  stage.quad = tpl.default_quad.map((p) => [...p]);
   state.curvature = tpl.default_curvature;
-  state.product_color = tpl.default_color;
-  document.getElementById("rng-curve").value = Math.round(state.curvature * 100);
-  document.getElementById("val-curve").textContent = state.curvature.toFixed(2);
-  renderTemplateList();
+  if (!tpl.supports_recolor) state.color = null;
+  renderStudio();
+  requestRender();
+}
+
+function renderTemplateList() {
+  $("template-list").replaceChildren(
+    ...state.templates.map((tpl) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tpl-card";
+      btn.setAttribute("aria-pressed", String(tpl.id === state.templateId));
+      const img = document.createElement("img");
+      img.src = `/api/templates/${tpl.id}/thumb`;
+      img.alt = "";
+      const name = document.createElement("span");
+      name.className = "tpl-name";
+      name.textContent = localName(tpl);
+      btn.append(img, name);
+      btn.onclick = () => selectTemplate(tpl.id);
+      return btn;
+    })
+  );
+}
+
+function renderSwatches() {
+  const enabled = template().supports_recolor;
+  const button = (name, hex) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = hex ? "swatch" : "btn btn-sm";
+    if (hex) btn.style.background = hex;
+    else btn.textContent = name;
+    btn.title = name;
+    btn.setAttribute("aria-label", name);
+    btn.setAttribute("aria-pressed", String(state.color === hex));
+    btn.disabled = !enabled;
+    btn.onclick = () => setColor(hex);
+    return btn;
+  };
+  $("swatch-row").replaceChildren(
+    button(t("studio.originalColor"), null),
+    ...state.swatches.map((sw) => button(localName(sw), sw.hex))
+  );
+  $("inp-color").disabled = !enabled;
+  if (state.color) $("inp-color").value = state.color.toLowerCase();
+  $("note-recolor").hidden = enabled;
+}
+
+function setColor(hex) {
+  state.color = hex;
   renderSwatches();
   requestRender();
 }
 
-function renderSwatches() {
-  const row = document.getElementById("swatch-row");
-  row.innerHTML = "";
-  for (const sw of state.swatches) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = `swatch${state.product_color?.toUpperCase() === sw.hex.toUpperCase() ? " active" : ""}`;
-    b.style.background = sw.hex;
-    b.title = `${sw.name} (${sw.hex})`;
-    b.onclick = () => {
-      state.product_color = sw.hex;
-      renderSwatches();
+// --- Artwork layers ---------------------------------------------------------------------------------
+
+function renderLayers() {
+  const icon = (label, text, disabled, onclick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-icon";
+    btn.textContent = text;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.disabled = disabled;
+    btn.onclick = onclick;
+    return btn;
+  };
+  const move = (from, to) => {
+    const [moved] = state.layers.splice(from, 1);
+    state.layers.splice(to, 0, moved);
+    state.selected = to;
+    layersChanged();
+  };
+  const rows = state.layers.map((item, i) => {
+    const name = item.picture?.name ?? SAMPLE_NAME;
+    const row = document.createElement("li");
+    row.className = "layer";
+    row.classList.toggle("active", i === state.selected);
+    const visible = document.createElement("input");
+    visible.type = "checkbox";
+    visible.checked = item.visible;
+    visible.setAttribute("aria-label", t("layers.visible", { name }));
+    visible.onchange = () => {
+      item.visible = visible.checked;
       requestRender();
     };
-    row.appendChild(b);
-  }
-}
-
-function drawStage() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!state.afterImg) return;
-
-  const splitX = Math.round((state.split / 100) * canvas.width);
-  if (state.beforeImg && state.split < 100) {
-    ctx.drawImage(state.beforeImg, 0, 0, canvas.width, canvas.height);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, splitX, canvas.height);
-    ctx.clip();
-    ctx.drawImage(state.afterImg, 0, 0, canvas.width, canvas.height);
-    ctx.restore();
-
-    ctx.strokeStyle = state.theme === "dark" ? "#C8922A" : "#9A6B16";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(splitX, 0);
-    ctx.lineTo(splitX, canvas.height);
-    ctx.stroke();
-  } else {
-    ctx.drawImage(state.afterImg, 0, 0, canvas.width, canvas.height);
-  }
-
-  if (state.showHandles && state.quad) {
-    const pts = state.quad.map(([x, y]) => [x * canvas.width, y * canvas.height]);
-    ctx.strokeStyle = state.theme === "dark" ? "#C8922A" : "#9A6B16";
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.closePath();
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    for (const [px, py] of pts) {
-      ctx.beginPath();
-      ctx.arc(px, py, 8, 0, Math.PI * 2);
-      ctx.fillStyle = state.theme === "dark" ? "#C8922A" : "#9A6B16";
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.stroke();
-    }
-  }
-}
-
-let renderTimer = null;
-function requestRender() {
-  clearTimeout(renderTimer);
-  renderTimer = setTimeout(async () => {
-    const res = await fetch("/api/render", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        template_id: state.activeTemplateId,
-        design_b64: state.designB64,
-        quad: state.quad,
-        fit: state.fit,
-        align_x: state.align_x,
-        align_y: state.align_y,
-        scale: state.scale,
-        rotation_deg: state.rotation_deg,
-        curvature: state.curvature,
-        displacement_strength: state.displacement_strength,
-        shadow_opacity: state.shadow_opacity,
-        highlight_opacity: state.highlight_opacity,
-        product_color: state.product_color,
-        canvas_size: 800
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error || "Render error");
-      return;
-    }
-    const after = new Image();
-    const before = new Image();
-    let loaded = 0;
-    const done = () => {
-      loaded += 1;
-      if (loaded === 2) {
-        state.afterImg = after;
-        state.beforeImg = before;
-        drawStage();
-      }
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "layer-name";
+    select.textContent = name;
+    select.title = name;
+    select.setAttribute("aria-pressed", String(i === state.selected));
+    select.onclick = () => {
+      state.selected = i;
+      renderStudio();
     };
-    after.onload = done;
-    before.onload = done;
-    after.src = data.image_b64;
-    before.src = data.before_b64;
-  }, 50);
+    row.append(
+      visible,
+      select,
+      icon(t("layers.up", { name }), "↑", i === state.layers.length - 1, () => move(i, i + 1)),
+      icon(t("layers.down", { name }), "↓", i === 0, () => move(i, i - 1)),
+      icon(t("layers.remove", { name }), "×", false, () => {
+        state.layers.splice(i, 1);
+        state.selected = Math.max(0, Math.min(state.selected, state.layers.length - 1));
+        layersChanged();
+      })
+    );
+    return row;
+  });
+  $("layer-list").replaceChildren(...rows.reverse()); // The top layer is listed first
+  $("layer-empty").hidden = rows.length > 0;
+}
+
+function layersChanged() {
+  renderStudio();
+  requestRender();
+}
+
+function addLayers(pictures) {
+  const room = limits.layers - state.layers.length;
+  if (pictures.length > room) notify(t("layers.limit", { count: limits.layers }), true);
+  for (const picture of pictures.slice(0, Math.max(0, room))) state.layers.push(newLayer(picture));
+  state.selected = Math.max(0, state.layers.length - 1);
+  layersChanged();
+}
+
+$("btn-upload-design").onclick = () => $("input-design-file").click();
+$("input-design-file").onchange = async (e) => {
+  const pictures = Array.from(e.target.files, (file) => new Picture(file));
+  e.target.value = ""; // So the same file can be chosen again
+  const good = [];
+  for (const picture of pictures) {
+    try {
+      await picture.upload();
+      good.push(picture);
+    } catch (err) {
+      notify(err instanceof ApiError ? `${picture.name}: ${err.message}` : t("error.offline"), true);
+    }
+  }
+  if (good.length === 0) return;
+  // The emblem is only a placeholder until the first own artwork arrives.
+  if (state.layers.length === 1 && !state.layers[0].picture) state.layers = [];
+  addLayers(good);
+};
+$("btn-sample-design").onclick = () => addLayers([null]);
+
+// --- Controls ---------------------------------------------------------------------------------------
+
+// [element, read, write, text]; the first group belongs to the selected layer, the second to the product.
+const percent = (v) => `${Math.round(v * 100)}%`;
+const layerControls = [
+  ["rng-opacity", () => layer().opacity * 100, (v) => (layer().opacity = v / 100), () => percent(layer().opacity)],
+  ["rng-scale", () => layer().scale * 100, (v) => (layer().scale = v / 100), () => percent(layer().scale)],
+  ["rng-rot", () => layer().rotation_deg, (v) => (layer().rotation_deg = v), () => `${layer().rotation_deg}°`],
+  ["rng-off-x", () => layer().offset_x * 100, (v) => (layer().offset_x = v / 100), () => percent(layer().offset_x)],
+  ["rng-off-y", () => layer().offset_y * 100, (v) => (layer().offset_y = v / 100), () => percent(layer().offset_y)]
+];
+const productControls = [
+  ["rng-curve", () => state.curvature * 100, (v) => (state.curvature = v / 100), () => state.curvature.toFixed(2)],
+  ["rng-disp", () => state.displacement, (v) => (state.displacement = v), () => `${state.displacement} px`],
+  ["rng-shadow", () => state.shadow * 100, (v) => (state.shadow = v / 100), () => percent(state.shadow)],
+  ["rng-hi", () => state.highlight * 100, (v) => (state.highlight = v / 100), () => percent(state.highlight)]
+];
+const choices = [["sel-fit", "fit"], ["sel-align-x", "align_x"], ["sel-align-y", "align_y"]];
+
+const showValue = ([id, , , text]) => {
+  $(id).parentElement.querySelector("output").textContent = text();
+};
+for (const control of [...layerControls, ...productControls]) {
+  $(control[0]).oninput = (e) => {
+    control[2](Number(e.target.value));
+    showValue(control);
+    requestRender();
+  };
+}
+for (const [id, key] of choices) {
+  $(id).onchange = (e) => {
+    layer()[key] = e.target.value;
+    requestRender();
+  };
+}
+for (const key of ["color", "shadow", "highlight"]) {
+  $(`chk-${key}`).onchange = (e) => {
+    state.show[key] = e.target.checked;
+    requestRender();
+  };
+}
+$("inp-color").oninput = (e) => setColor(e.target.value.toUpperCase());
+
+function renderStudio() {
+  renderTemplateList();
+  renderSwatches();
+  renderLayers();
+  $("artwork-controls").disabled = state.layers.length === 0;
+  for (const control of state.layers.length ? [...layerControls, ...productControls] : productControls) {
+    $(control[0]).value = control[1]();
+    showValue(control);
+  }
+  if (state.layers.length) for (const [id, key] of choices) $(id).value = layer()[key];
+  $("rng-disp").disabled = !template().has_folds;
+  $("note-folds").hidden = template().has_folds;
+}
+
+$("chk-handles").onchange = (e) => {
+  stage.showHandles = e.target.checked;
+  stage.draw();
+};
+$("rng-split").oninput = (e) => {
+  state.split = Number(e.target.value);
+  stage.draw();
+};
+$("btn-reset-quad").onclick = () => {
+  stage.quad = template().default_quad.map((p) => [...p]);
+  requestRender();
+};
+
+// --- Export -----------------------------------------------------------------------------------------
+
+/** Output settings exist twice, in the studio ("out") and in the batch view ("batch"). */
+function outputSettings(prefix) {
+  const settings = { preset_id: $(`${prefix}-preset`).value, framing: $(`${prefix}-framing`).value };
+  if (settings.preset_id !== "custom") return settings;
+  for (const [key, id] of [["custom_width", "width"], ["custom_height", "height"], ["dpi", "dpi"], ["quality", "quality"]]) {
+    const input = $(`${prefix}-${id}`);
+    if (!input.reportValidity()) return null;
+    settings[key] = Number(input.value);
+  }
+  settings.format = $(`${prefix}-format`).value;
+  return settings;
+}
+
+const outputFormat = (settings) =>
+  settings.format ?? state.presets.find((p) => p.id === settings.preset_id).format;
+
+function renderPresets() {
+  for (const prefix of ["out", "batch"]) {
+    const select = $(`${prefix}-preset`);
+    const current = select.value || (prefix === "out" ? "etsy_square" : "web_preview");
+    select.replaceChildren(
+      ...state.presets.map((p) => new Option(`${t(`preset.${p.id}`)} — ${p.width}×${p.height}, ${p.format}, ${p.dpi} DPI`, p.id)),
+      new Option(t("preset.custom"), "custom")
+    );
+    select.value = current;
+    select.onchange = () => ($(`${prefix}-custom`).hidden = select.value !== "custom");
+  }
+}
+
+$("btn-export").onclick = async (e) => {
+  const button = e.currentTarget;
+  const settings = outputSettings("out");
+  if (!settings) return;
+  button.disabled = true;
+  notify(t("studio.exporting"));
+  try {
+    const res = await withPictures(layerPictures(), () => request("POST", "/api/export", { ...renderBody(), ...settings }));
+    await saveResponse(res, `mockupforge-${state.templateId}-${settings.preset_id}.${EXTENSIONS[outputFormat(settings)]}`);
+    notify(t("studio.exported"));
+  } catch (err) {
+    notifyError(err);
+  } finally {
+    button.disabled = false;
+  }
+};
+
+// --- Batch ------------------------------------------------------------------------------------------
+
+const checked = (id) => Array.from($(id).querySelectorAll("input:checked"), (x) => x.value);
+
+function checkList(id, items, defaults) {
+  const before = $(id).childElementCount ? checked(id) : defaults;
+  $(id).replaceChildren(
+    ...items.map(([value, text]) => {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = value;
+      box.checked = before.includes(value);
+      box.onchange = updateBatchCount;
+      label.append(box, text);
+      return label;
+    })
+  );
+}
+
+function batchCount() {
+  const designs = Math.max(1, state.batchPictures.length);
+  const colors = checked("batch-colors").length;
+  return checked("batch-templates").reduce((sum, id) => {
+    const recolorable = state.templates.find((x) => x.id === id).supports_recolor;
+    return sum + designs * (recolorable ? colors : Math.min(1, colors));
+  }, 0);
 }
 
 function updateBatchCount() {
-  const designsCount = Math.max(1, state.batchDesigns.length);
-  const tpls = document.querySelectorAll(".batch-tpl-chk:checked").length;
-  const cols = document.querySelectorAll(".batch-col-chk:checked").length;
-  document.getElementById("batch-count").textContent = String(designsCount * tpls * cols);
+  const count = batchCount();
+  $("batch-count").textContent = count;
+  $("btn-batch-run").disabled = state.jobId !== null || count === 0 || count > limits.outputs;
+  $("batch-limit").hidden = count <= limits.outputs;
+  $("batch-limit").textContent = t("error.too_many_outputs", { count: limits.outputs });
 }
+
+function renderBatch() {
+  checkList("batch-templates", state.templates.map((x) => [x.id, localName(x)]), ["tshirt", "mug"]);
+  checkList(
+    "batch-colors",
+    [["original", t("studio.originalColor")], ...state.swatches.map((x) => [x.hex, localName(x)])],
+    ["original", "#1F3552"]
+  );
+  $("batch-designs").textContent = state.batchPictures.length
+    ? state.batchPictures.map((x) => x.name).join(", ")
+    : t("batch.noDesigns");
+  $("btn-batch-clear").hidden = state.batchPictures.length === 0;
+  updateBatchCount();
+}
+
+$("btn-batch-add").onclick = () => $("input-batch-files").click();
+$("input-batch-files").onchange = (e) => {
+  state.batchPictures.push(...Array.from(e.target.files, (file) => new Picture(file)));
+  e.target.value = "";
+  renderBatch();
+};
+$("btn-batch-clear").onclick = () => {
+  state.batchPictures = [];
+  renderBatch();
+};
+
+$("btn-batch-run").onclick = async () => {
+  const settings = outputSettings("batch");
+  if (!settings) return;
+  state.jobId = "starting";
+  updateBatchCount();
+  $("batch-errors").replaceChildren();
+  $("batch-progress").hidden = false;
+  $("batch-bar").removeAttribute("value");
+  $("batch-status").textContent = t("batch.uploading");
+  try {
+    const { picture: _, visible: __, opacity, ...placement } = layer() ?? newLayer(null);
+    const start = () =>
+      request("POST", "/api/batch", {
+        ...placement,
+        design_opacity: opacity,
+        displacement_strength: state.displacement,
+        shadow_opacity: state.show.shadow ? state.shadow : 0,
+        highlight_opacity: state.show.highlight ? state.highlight : 0,
+        ...settings,
+        designs: state.batchPictures.map((p) => ({ name: p.name.replace(/\.[^.]+$/, ""), asset_id: p.id })),
+        template_ids: checked("batch-templates"),
+        colors: checked("batch-colors")
+      });
+    let job = await (await withPictures(state.batchPictures, start)).json();
+    state.jobId = job.id;
+    $("btn-batch-cancel").disabled = false;
+    while (["queued", "running"].includes(job.status)) {
+      showJob(job);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      job = await (await request("GET", `/api/batch/${job.id}`)).json();
+    }
+    showJob(job);
+    if (job.status === "done") saveUrl(`/api/batch/${job.id}/download`, "mockupforge-batch.zip");
+  } catch (err) {
+    $("batch-progress").hidden = true;
+    notifyError(err);
+  } finally {
+    state.jobId = null;
+    $("btn-batch-cancel").disabled = true;
+    updateBatchCount();
+  }
+};
+
+$("btn-batch-cancel").onclick = async (e) => {
+  e.currentTarget.disabled = true;
+  try {
+    await request("POST", `/api/batch/${state.jobId}/cancel`, {});
+  } catch (err) {
+    notifyError(err);
+  }
+};
+
+function showJob(job) {
+  $("batch-bar").max = job.total;
+  $("batch-bar").value = job.completed + job.failed;
+  $("batch-status").textContent = t(`batch.${job.status}`, job);
+  $("batch-errors").replaceChildren(
+    ...job.errors.map(({ filename, message }) => {
+      const row = document.createElement("li");
+      row.textContent = filename ? `${filename}: ${message}` : message;
+      return row;
+    })
+  );
+}
+
+// --- Page -------------------------------------------------------------------------------------------
+
+export function showView(name) {
+  for (const tab of document.querySelectorAll(".nav-tab")) {
+    if (tab.dataset.tab === name) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  for (const view of document.querySelectorAll("[data-view]")) view.hidden = view.dataset.view !== name;
+  if (name === "studio") stage.draw();
+}
+
+function renderAll() {
+  document.documentElement.dataset.theme = state.theme;
+  translatePage();
+  $("btn-lang").textContent = locale.lang === "en" ? "TR" : "EN";
+  $("btn-theme").textContent = t(state.theme === "light" ? "theme.dark" : "theme.light");
+  renderPresets();
+  renderStudio();
+  renderBatch();
+  renderCreator();
+  stage.draw();
+}
+
+/** Reads the templates again after one was created, imported or deleted. */
+export async function reloadTemplates() {
+  state.templates = (await (await request("GET", "/api/meta")).json()).templates;
+  if (!state.templates.some((x) => x.id === state.templateId)) selectTemplate("tshirt");
+  renderAll();
+}
+
+for (const tab of document.querySelectorAll(".nav-tab")) tab.onclick = () => showView(tab.dataset.tab);
+$("btn-lang").onclick = () => {
+  locale.lang = locale.lang === "en" ? "tr" : "en";
+  remember("lang", locale.lang);
+  renderAll();
+};
+$("btn-theme").onclick = () => {
+  state.theme = state.theme === "light" ? "dark" : "light";
+  remember("theme", state.theme);
+  renderAll();
+};
 
 async function init() {
-  const [en, tr, meta] = await Promise.all([
-    fetch("/locales/en.json").then((r) => r.json()),
-    fetch("/locales/tr.json").then((r) => r.json()),
-    fetch("/api/meta").then((r) => r.json())
-  ]);
-  state.catalogs = { en, tr };
-  state.templates = meta.templates;
-  state.presets = meta.presets;
-  state.swatches = meta.swatches;
-
-  // Populate presets
-  const selPreset = document.getElementById("sel-preset");
-  const selBatchPreset = document.getElementById("sel-batch-preset");
-  for (const p of state.presets) {
-    selPreset.add(new Option(p.name, p.id));
-    selBatchPreset.add(new Option(p.name, p.id));
-  }
-  selPreset.value = "etsy_square";
-  selBatchPreset.value = "web_preview";
-
-  // Populate batch checkboxes
-  const batchTpls = document.getElementById("batch-template-checks");
-  for (const tpl of state.templates) {
-    const lbl = document.createElement("label");
-    lbl.innerHTML = `<input type="checkbox" class="batch-tpl-chk" value="${tpl.id}" ${tpl.id === "tshirt" || tpl.id === "mug" ? "checked" : ""} /> ${tpl.name_en}`;
-    lbl.querySelector("input").onchange = updateBatchCount;
-    batchTpls.appendChild(lbl);
-  }
-  const batchCols = document.getElementById("batch-color-checks");
-  for (const sw of state.swatches.slice(0, 5)) {
-    const lbl = document.createElement("label");
-    lbl.innerHTML = `<input type="checkbox" class="batch-col-chk" value="${sw.hex}" ${sw.hex === "#F3F1EC" || sw.hex === "#1F3552" ? "checked" : ""} /> ${sw.name}`;
-    lbl.querySelector("input").onchange = updateBatchCount;
-    batchCols.appendChild(lbl);
-  }
-  updateBatchCount();
-
-  // Check URL params for theme/lang overrides (useful for testing/screenshots)
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("theme") === "dark") {
-    state.theme = "dark";
-    document.documentElement.setAttribute("data-theme", "dark");
-  }
-  if (params.get("lang") === "tr") {
-    state.lang = "tr";
-  }
-
-  applyTranslations();
-  selectTemplate(params.get("template") || "tshirt");
+  await loadCatalogs();
+  const meta = await (await request("GET", "/api/meta")).json();
+  Object.assign(state, { templates: meta.templates, presets: meta.presets, swatches: meta.swatches });
+  Object.assign(limits, meta.limits);
+  const params = new URLSearchParams(location.search);
+  const lang = params.get("lang") ?? recall("lang") ?? navigator.language.slice(0, 2);
+  locale.lang = lang === "tr" ? "tr" : "en";
+  state.theme = (params.get("theme") ?? recall("theme")) === "dark" ? "dark" : "light";
+  initCreator();
+  selectTemplate(params.get("template") ?? "tshirt");
+  renderAll();
 }
 
-// Event bindings
-document.querySelectorAll(".nav-tab").forEach((btn) => {
-  btn.onclick = () => {
-    const target = btn.getAttribute("data-tab");
-    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b === btn));
-    document.getElementById("view-studio").style.display = target === "studio" ? "grid" : "none";
-    document.getElementById("view-batch").style.display = target === "batch" ? "block" : "none";
-  };
-});
-
-document.getElementById("btn-lang").onclick = () => {
-  state.lang = state.lang === "en" ? "tr" : "en";
-  applyTranslations();
-};
-
-document.getElementById("btn-theme").onclick = () => {
-  state.theme = state.theme === "light" ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", state.theme);
-  applyTranslations();
-  drawStage();
-};
-
-document.getElementById("btn-upload-design").onclick = () => document.getElementById("input-design-file").click();
-document.getElementById("input-design-file").onchange = (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    state.designB64 = String(reader.result);
-    state.designName = file.name;
-    document.getElementById("design-filename").textContent = file.name;
-    requestRender();
-  };
-  reader.readAsDataURL(file);
-};
-
-document.getElementById("btn-sample-design").onclick = () => {
-  state.designB64 = null;
-  state.designName = "sample-emblem.png";
-  document.getElementById("design-filename").textContent = state.designName;
-  requestRender();
-};
-
-document.getElementById("chk-handles").onchange = (e) => {
-  state.showHandles = e.target.checked;
-  drawStage();
-};
-
-document.getElementById("rng-split").oninput = (e) => {
-  state.split = Number(e.target.value);
-  drawStage();
-};
-
-document.getElementById("btn-reset-quad").onclick = () => {
-  const tpl = getActiveTemplate();
-  state.quad = tpl.default_quad.map((p) => [...p]);
-  requestRender();
-};
-
-document.getElementById("sel-fit").onchange = (e) => {
-  state.fit = e.target.value;
-  requestRender();
-};
-document.getElementById("sel-align-x").onchange = (e) => {
-  state.align_x = e.target.value;
-  requestRender();
-};
-document.getElementById("sel-align-y").onchange = (e) => {
-  state.align_y = e.target.value;
-  requestRender();
-};
-
-document.getElementById("rng-scale").oninput = (e) => {
-  state.scale = Number(e.target.value) / 100;
-  document.getElementById("val-scale").textContent = `${e.target.value}%`;
-  requestRender();
-};
-document.getElementById("rng-rot").oninput = (e) => {
-  state.rotation_deg = Number(e.target.value);
-  document.getElementById("val-rot").textContent = `${e.target.value}°`;
-  requestRender();
-};
-document.getElementById("rng-curve").oninput = (e) => {
-  state.curvature = Number(e.target.value) / 100;
-  document.getElementById("val-curve").textContent = state.curvature.toFixed(2);
-  requestRender();
-};
-document.getElementById("rng-disp").oninput = (e) => {
-  state.displacement_strength = Number(e.target.value);
-  document.getElementById("val-disp").textContent = `${e.target.value} px`;
-  requestRender();
-};
-document.getElementById("rng-shadow").oninput = (e) => {
-  state.shadow_opacity = Number(e.target.value) / 100;
-  document.getElementById("val-shadow").textContent = `${e.target.value}%`;
-  requestRender();
-};
-document.getElementById("rng-hi").oninput = (e) => {
-  state.highlight_opacity = Number(e.target.value) / 100;
-  document.getElementById("val-hi").textContent = `${e.target.value}%`;
-  requestRender();
-};
-
-// Interactive 4-corner perspective handle dragging
-function getCanvasCoords(ev) {
-  const rect = canvas.getBoundingClientRect();
-  return [((ev.clientX - rect.left) / rect.width) * canvas.width, ((ev.clientY - rect.top) / rect.height) * canvas.height];
-}
-
-canvas.onpointerdown = (ev) => {
-  if (!state.showHandles || !state.quad) return;
-  const [mx, my] = getCanvasCoords(ev);
-  for (let i = 0; i < 4; i++) {
-    const px = state.quad[i][0] * canvas.width;
-    const py = state.quad[i][1] * canvas.height;
-    if (Math.hypot(mx - px, my - py) <= 18) {
-      state.draggingHandle = i;
-      canvas.setPointerCapture(ev.pointerId);
-      return;
-    }
-  }
-};
-
-canvas.onpointermove = (ev) => {
-  if (state.draggingHandle < 0 || !state.quad) return;
-  const [mx, my] = getCanvasCoords(ev);
-  state.quad[state.draggingHandle] = [
-    Math.max(0.02, Math.min(0.98, mx / canvas.width)),
-    Math.max(0.02, Math.min(0.98, my / canvas.height))
-  ];
-  drawStage();
-  requestRender();
-};
-
-canvas.onpointerup = () => {
-  state.draggingHandle = -1;
-};
-
-// Single high-res export
-document.getElementById("btn-export").onclick = async () => {
-  notify("Rendering high-resolution mockup...");
-  const presetId = document.getElementById("sel-preset").value;
-  const res = await fetch("/api/export", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      template_id: state.activeTemplateId,
-      preset_id: presetId,
-      design_b64: state.designB64,
-      quad: state.quad,
-      fit: state.fit,
-      align_x: state.align_x,
-      align_y: state.align_y,
-      scale: state.scale,
-      rotation_deg: state.rotation_deg,
-      curvature: state.curvature,
-      displacement_strength: state.displacement_strength,
-      shadow_opacity: state.shadow_opacity,
-      highlight_opacity: state.highlight_opacity,
-      product_color: state.product_color
-    })
-  });
-  if (!res.ok) {
-    notify("Export failed.");
-    return;
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `mockupforge-${state.activeTemplateId}-${presetId}.${presetId.includes("jpeg") || presetId.includes("listing") || presetId.includes("portrait") ? "jpg" : presetId.includes("shopify_square") ? "webp" : "png"}`;
-  a.click();
-  URL.revokeObjectURL(url);
-  notify("High-resolution mockup downloaded.");
-};
-
-// Batch file loader & runner
-document.getElementById("input-batch-files").onchange = async (e) => {
-  const files = Array.from(e.target.files || []);
-  state.batchDesigns = [];
-  for (const f of files) {
-    const b64 = await new Promise((resolve) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result));
-      r.readAsDataURL(f);
-    });
-    state.batchDesigns.push({ name: f.name.replace(/\.[^.]+$/, ""), data_b64: b64 });
-  }
-  document.getElementById("batch-design-list").textContent =
-    state.batchDesigns.length > 0 ? state.batchDesigns.map((d) => d.name).join(", ") : t("batch.noDesigns");
-  updateBatchCount();
-};
-
-document.getElementById("btn-batch-run").onclick = async () => {
-  const template_ids = Array.from(document.querySelectorAll(".batch-tpl-chk:checked")).map((c) => c.value);
-  const colors = Array.from(document.querySelectorAll(".batch-col-chk:checked")).map((c) => c.value);
-  if (template_ids.length === 0 || colors.length === 0) {
-    notify("Select at least 1 template and 1 color.");
-    return;
-  }
-  notify("Generating batch ZIP archive...");
-  const res = await fetch("/api/batch", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      designs: state.batchDesigns,
-      template_ids,
-      colors,
-      preset_id: document.getElementById("sel-batch-preset").value,
-      fit: state.fit,
-      align_x: state.align_x,
-      align_y: state.align_y,
-      scale: state.scale,
-      displacement_strength: state.displacement_strength,
-      shadow_opacity: state.shadow_opacity,
-      highlight_opacity: state.highlight_opacity
-    })
-  });
-  if (!res.ok) {
-    notify("Batch export failed.");
-    return;
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "mockupforge-batch.zip";
-  a.click();
-  URL.revokeObjectURL(url);
-  notify("Batch ZIP downloaded!");
-};
-
-init();
+init().catch(notifyError);

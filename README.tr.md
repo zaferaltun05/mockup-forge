@@ -1,51 +1,56 @@
 # MockupForge
 
 <p align="center">
-  <img src="assets/logo.svg" alt="MockupForge Logosu" width="120" height="120" />
+  <img src="mockupforge/web/logo.svg" alt="MockupForge logosu" width="120" height="120" />
 </p>
 
-**MockupForge**, Python (**Pillow** + **NumPy**) ve yerel **Atelier Photostudio** web arayüzüyle geliştirilmiş %100 çevrimdışı, özgün dosyalara zarar vermeyen bir ürün mockup stüdyosudur. Şeffaf PNG tasarımlarınızı özgün çizilmiş ürün şablonlarına (Tişört, Seramik Kupa, Kanvas Bez Çanta, Açılı Çerçeveli Poster, Dekoratif Yastık) 4 köşeli perspektif homografisi, silindirik eğrilik, kumaş kıvrım yer değiştirme haritası ve parlaklık koruyan ürün renklendirmesiyle uygulayın; Etsy ve Shopify için yüksek çözünürlüklü toplu çıktı alın.
+MockupForge tasarımlarınızı ürün görsellerine yerleştirir: tişört, kupa, çanta, poster, yastık ya da **kendi ürün fotoğrafınız**. Perspektife, eğriliğe, kıvrımlara ve ışığa uyar; Etsy ve Shopify için bütün bir seriyi tek seferde üretir. Python (Pillow, NumPy) ile bilgisayarınızda çalışır, tarayıcıdan kullanılır. Hiçbir şey internete yüklenmez.
 
-- **İngilizce belge:** [README.md](README.md)
-- **Kullanıcı Kılavuzu:** [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
-- **Mimari:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Güvenlik Politikası:** [SECURITY.md](SECURITY.md)
+[English](README.md) · [Kullanım kılavuzu (İngilizce)](docs/USER_GUIDE.md) · [Mimari](docs/ARCHITECTURE.md) · [Bilinen sınırlar](docs/KNOWN_LIMITATIONS.md) · [Güvenlik](SECURITY.md)
+
+![Kupa şablonuyla stüdyo](docs/screenshots/studio-dark-tr.png)
 
 ## Özellikler
 
-- **5 Özgün Çizilmiş Ürün Şablonu:** Klasik Pamuklu Tişört, Seramik Kahve Kupası, Kanvas Bez Çanta, Açılı Çerçeveli Poster ve Kare Dekoratif Yastık.
-- **4 Köşeli Perspektif Homografisi:** Sürüklenebilir perspektif tutamaçları ve kesin 8 parametreli homografi dönüşümü.
-- **Silindirik Eğrilik ve Kumaş Kıvrım Uyumu:** Kupa için silindirik projeksiyon, NumPy çift doğrusal yer değiştirme haritası, Multiply gölge ve Screen parlaklık katmanları.
-- **Hizalama, Ölçek, Döndürme ve PNG Şeffaflığı:** Tam RGBA alfa koruması, `contain`/`cover`/`stretch`, hizalama, ölçek ve döndürme.
-- **Parlaklık Koruyan Ürün Renklendirme:** Arka plan piksellerine dokunmadan yalnızca ürün maskesi içinde renk değişimi.
-- **Önce / Sonra Karşılaştırma Perdesi:** Boş ürün ile son kompozit arasında canlı sürgü.
-- **Toplu Üretim Matrisi ve Yüksek Çözünürlüklü Dışa Aktarma:** `N tasarım × M şablon × K renk` matrisini tek ZIP dosyasında üretme; Etsy (`2700×2025`, `2000×2000`), Shopify (`2048×2048`, `1600×2000`) ve 4K (`3000×3000`, `300 DPI`) ön ayarları.
-- **Tam EN/TR Dil Desteği ve İki Tema:** %100 anahtar eşitliği testli EN/TR arayüz ve Açık/Koyu tema.
+- **Beş çizilmiş ürün şablonu**: tişört, kupa, bez çanta, çerçeveli poster, yastık.
+- **Kendi fotoğrafınızdan şablon**: yüzeyi işaretleyin, maske ekleyin (çevresini çizin ya da görsel kullanın); kıvrımlar ve ışık fotoğraftan okunur. Şablonlar `.mfpack` dosyası olarak paylaşılabilir.
+- **Yüzeye oturtma**: sürüklenebilen dört köşe (fare, dokunma, klavye), silindir eğriliği, kıvrımlara göre kaydırma.
+- **Tasarım katmanları**: en fazla on katman; sıra, görünürlük, opaklık, sığdırma, hizalama, ölçek, döndürme ve kaydırma. PNG şeffaflığı korunur.
+- **Ürün rengi ve ışık**: kıvrım ve gölgeleri koruyan renk değiştirme, tasarım üzerinde ayrı gölge ve parlaklık, önce/sonra sürgüsü.
+- **Toplu üretim**: tasarımlar × şablonlar × renkler tek ZIP'te; ilerleme, iptal ve hata listesiyle.
+- **Çıktı**: Etsy ve Shopify ön ayarları veya kendi boyutunuz (200–4000 px), DPI ve kaliteniz; PNG, JPEG veya WebP. Oranlar farklıysa arka plan uzatılır ya da görsel kırpılır.
+- **Türkçe ve İngilizce**, açık ve koyu tema.
 
-## Ekran Görüntüleri
-
-| Mockup Stüdyosu (Açık · EN · Tişört) | Mockup Stüdyosu (Koyu · TR · Kupa) |
+| Fotoğraftan şablon | Toplu üretim |
 |---|---|
-| ![MockupForge Açık EN](docs/screenshots/studio-light-en.png) | ![MockupForge Koyu TR](docs/screenshots/studio-dark-tr.png) |
+| ![Şablon oluşturma](docs/screenshots/my-templates-light-en.png) | ![Toplu üretim](docs/screenshots/batch-dark-tr.png) |
 
-| Açılı 3B Perspektif Poster |
-|---|
-| ![MockupForge Poster](docs/screenshots/studio-poster-perspective.png) |
+## Başlatma
 
-## Hızlı Başlangıç
+[Python](https://www.python.org/downloads/) 3.11 veya daha yenisi gerekir.
+
+**Windows:** ZIP'i açın ve `start-mockupforge.cmd` dosyasını çalıştırın. Pillow veya NumPy eksikse, pypi.org'dan bir kez indirmeden önce size sorar.
+
+**Tüm sistemler:**
 
 ```bash
 pip install -r requirements.txt
-python -m mockupforge.server
+python -m mockupforge.server --open
 ```
-Tarayıcınızda `http://127.0.0.1:47850` adresini açın.
 
-### Piksel Düzeyi Testler ve Paketleme
+Stüdyo `http://127.0.0.1:47850` adresinde açılır. Bu port doluysa `--port` ile başka bir port verin.
+
+## Geliştirme
+
 ```bash
-python -m pytest -v
-python scripts/package.py
+pip install -r requirements.txt pytest
+python -m pytest                  # piksel, şablon, toplu üretim ve HTTP testleri
+python scripts/package.py         # releases/v1.0.0/*.zip ve SHA256SUMS.txt
+python scripts/smoke_package.py   # bu ZIP'i boş bir klasörden başlatır
 ```
+
+`scripts/ui-check.mjs` arayüzü Microsoft Edge'de dener; nasıl çalıştırılacağı ilk satırlarında yazar.
 
 ## Lisans
 
-MIT — bkz. [LICENSE](LICENSE) ve [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT; bkz. [LICENSE](LICENSE) ve [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

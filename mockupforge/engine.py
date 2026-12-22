@@ -2,18 +2,33 @@ from __future__ import annotations
 
 import io
 import math
+from typing import Callable
+
 import numpy as np
 from PIL import Image
 
-from .models import ExportPreset, Point2D, QuadPoints, RenderOptions
+from .models import ArtLayer, ExportPreset, Point2D, QuadPoints, RenderOptions, TemplateSpec
 from .templates import TemplateAssets, get_template_assets
+
+
+_ROWS = 256  # Rows handled at once, so memory use does not grow with the output size
 
 
 def parse_hex_color(hex_color: str) -> tuple[int, int, int]:
     cleaned = hex_color.strip().lstrip("#")
-    if len(cleaned) != 6:
+    if len(cleaned) != 6 or any(c not in "0123456789abcdefABCDEF" for c in cleaned):
         raise ValueError(f"Invalid hex color '{hex_color}'. Expected #RRGGBB.")
     return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+
+
+def validate_quad(quad: QuadPoints) -> None:
+    """Accept only a convex quad given clockwise from the top left; anything else cannot be a flat surface."""
+    if not all(math.isfinite(v) and -1.0 <= v <= 2.0 for p in quad for v in p):
+        raise ValueError("Corner coordinates are out of range.")
+    for i in range(4):
+        (ax, ay), (bx, by), (cx, cy) = quad[i], quad[(i + 1) % 4], quad[(i + 2) % 4]
+        if (bx - ax) * (cy - by) - (by - ay) * (cx - bx) < 1e-4:
+            raise ValueError("The four corners must form a convex shape: top left, top right, bottom right, bottom left.")
 
 
 def solve_perspective_coeffs(
@@ -89,55 +104,66 @@ def prepare_design_canvas(
     pos_y += int(round(offset_y * target_h))
 
     canvas = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
-    canvas.alpha_composite(resized, dest=(pos_x, pos_y))
+    # Crop first: Pillow versions differ in whether a negative destination is allowed.
+    left, top = max(0, -pos_x), max(0, -pos_y)
+    right, bottom = min(new_w, target_w - pos_x), min(new_h, target_h - pos_y)
+    if right > left and bottom > top:
+        canvas.alpha_composite(resized.crop((left, top, right, bottom)), dest=(pos_x + left, pos_y + top))
     return canvas
 
 
-def _bilinear_sample_rgba(img_arr: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.ndarray:
-    """Bilinearly sample an RGBA float32 array at arbitrary (map_x, map_y) coordinates; out-of-bounds -> transparent."""
-    h, w, _ = img_arr.shape
-    valid = (map_x >= 0.0) & (map_x <= w - 1.001) & (map_y >= 0.0) & (map_y <= h - 1.001)
-
-    x0 = np.clip(np.floor(map_x).astype(np.int32), 0, w - 2)
-    y0 = np.clip(np.floor(map_y).astype(np.int32), 0, h - 2)
-    x1 = x0 + 1
-    y1 = y0 + 1
-
-    fx = np.clip(map_x - x0, 0.0, 1.0)[..., None]
-    fy = np.clip(map_y - y0, 0.0, 1.0)[..., None]
-
-    c00 = img_arr[y0, x0]
-    c10 = img_arr[y0, x1]
-    c01 = img_arr[y1, x0]
-    c11 = img_arr[y1, x1]
-
-    top = c00 * (1.0 - fx) + c10 * fx
-    bot = c01 * (1.0 - fx) + c11 * fx
-    sampled = top * (1.0 - fy) + bot * fy
-    sampled[~valid] = 0.0
-    return sampled
+def _remap(
+    img: Image.Image,
+    coords: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    margin: float | None = None,
+) -> Image.Image:
+    """
+    Bilinear remap of an RGBA image; coords(xx, yy) returns the source position of each pixel.
+    Works on premultiplied color, so transparent neighbors do not darken the edges of the artwork.
+    `margin` is the longest move in pixels, if known: only that surrounding of the artwork is computed.
+    """
+    w, h = img.size
+    left, top, right, bottom = 0, 0, w, h
+    if margin is not None:
+        box = img.getchannel("A").getbbox()
+        if box is None:
+            return img
+        reach = math.ceil(margin) + 1
+        left, top = max(0, box[0] - reach), max(0, box[1] - reach)
+        right, bottom = min(w, box[2] + reach), min(h, box[3] + reach)
+    src = np.pad(np.asarray(img.convert("RGBa")), ((1, 1), (1, 1), (0, 0)))  # Transparent border
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    for start in range(top, bottom, _ROWS):
+        stop = min(bottom, start + _ROWS)
+        yy, xx = np.mgrid[start:stop, left:right].astype(np.float32)
+        map_x, map_y = coords(xx, yy)
+        map_x = np.clip(map_x + 1.0, 0.0, w + 0.99).astype(np.float32)
+        map_y = np.clip(map_y + 1.0, 0.0, h + 0.99).astype(np.float32)
+        floor_x, floor_y = np.floor(map_x), np.floor(map_y)
+        x0, y0 = floor_x.astype(np.intp), floor_y.astype(np.intp)
+        fx, fy = (map_x - floor_x)[..., None], (map_y - floor_y)[..., None]
+        upper = src[y0, x0] * (1.0 - fx) + src[y0, x0 + 1] * fx
+        lower = src[y0 + 1, x0] * (1.0 - fx) + src[y0 + 1, x0 + 1] * fx
+        out[start:stop, left:right] = np.rint(upper * (1.0 - fy) + lower * fy)
+    return Image.frombytes("RGBa", (w, h), out.tobytes()).convert("RGBA")
 
 
 def apply_cylindrical_warp(img: Image.Image, curvature: float) -> Image.Image:
     """Apply horizontal cylindrical curvature warp (ideal for mugs/bottles)."""
     if abs(curvature) < 1e-3:
         return img
-    arr = np.asarray(img.convert("RGBA"), dtype=np.float32)
-    h, w, _ = arr.shape
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    nx = (xx / max(1, w - 1)) * 2.0 - 1.0  # -1..1
-    ny = (yy / max(1, h - 1)) * 2.0 - 1.0  # -1..1
+    w, h = img.size
+    k = min(0.85, abs(curvature))
+    half_angle = k * math.pi * 0.5
 
-    # Horizontal cylindrical foreshortening via arcsin projection
-    k = min(0.85, max(0.0, abs(curvature)))
-    theta = np.arcsin(np.clip(nx * math.sin(k * math.pi * 0.5 + 0.001), -0.999, 0.999)) / (k * math.pi * 0.5 + 0.001)
-    src_x = (theta + 1.0) * 0.5 * (w - 1)
-    # Subtle vertical bow from viewing cylinder slightly from above
-    bow = (1.0 - nx * nx) * k * 0.085 * h
-    src_y = yy - bow
+    def coords(xx: np.ndarray, yy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        nx = (xx / max(1, w - 1)) * 2.0 - 1.0  # -1..1
+        theta = np.arcsin(np.clip(nx * math.sin(half_angle), -1.0, 1.0)) / half_angle
+        # Subtle vertical bow from viewing the cylinder slightly from above
+        bow = (1.0 - nx * nx) * k * 0.085 * h
+        return (theta + 1.0) * 0.5 * (w - 1), yy - bow
 
-    warped = _bilinear_sample_rgba(arr, src_x, src_y)
-    return Image.fromarray(np.clip(warped, 0, 255).astype(np.uint8), mode="RGBA")
+    return _remap(img, coords)
 
 
 def apply_perspective_warp(design_rgba: Image.Image, out_size: tuple[int, int], quad_px: list[Point2D]) -> Image.Image:
@@ -154,147 +180,179 @@ def apply_displacement_map(
     """Remap RGBA pixels along a grayscale displacement map (0.5 = neutral)."""
     if abs(strength_px) < 1e-3:
         return warped_rgba
-    arr = np.asarray(warped_rgba.convert("RGBA"), dtype=np.float32)
-    h, w, _ = arr.shape
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    delta = (displacement - 0.5) * 2.0 * float(strength_px)
-    map_x = xx + delta
-    map_y = yy + delta * 0.55
-    remapped = _bilinear_sample_rgba(arr, map_x, map_y)
-    return Image.fromarray(np.clip(remapped, 0, 255).astype(np.uint8), mode="RGBA")
+
+    def coords(xx: np.ndarray, yy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        top, left = int(yy[0, 0]), int(xx[0, 0])
+        part = displacement[top : top + xx.shape[0], left : left + xx.shape[1]].astype(np.float32)
+        delta = (part - 0.5) * 2.0 * float(strength_px)
+        return xx + delta, yy + delta * 0.55
+
+    return _remap(warped_rgba, coords, margin=abs(strength_px))
 
 
-def recolor_product(base_rgb: Image.Image, product_mask: Image.Image, target_hex: str) -> Image.Image:
+def recolor_product(
+    base_rgb: Image.Image, product_mask: Image.Image, target_hex: str, reference: float = 238.0
+) -> Image.Image:
     """
     Luminance-preserving product recoloring: tints only pixels inside product_mask
     while preserving original shadows, highlights, and fabric folds.
-    Background pixels (mask == 0) remain byte-for-byte identical.
+    `reference` is the brightness of the unshaded product. Background pixels (mask == 0) stay identical.
     """
-    tr, tg, tb = parse_hex_color(target_hex)
-    base = np.asarray(base_rgb.convert("RGB"), dtype=np.float32)
-    mask = (np.asarray(product_mask.convert("L"), dtype=np.float32) / 255.0)[..., None]
-
-    # Relative luminance normalized to neutral white product (~238)
-    lum = (0.299 * base[..., 0] + 0.587 * base[..., 1] + 0.114 * base[..., 2]) / 238.0
-    lum = np.clip(lum, 0.0, 1.15)[..., None]
-
-    target = np.array([tr, tg, tb], dtype=np.float32)
-    recolored = np.clip(target * lum, 0.0, 255.0)
-
-    out = base * (1.0 - mask) + recolored * mask
-    return Image.fromarray(np.clip(np.round(out), 0, 255).astype(np.uint8), mode="RGB")
+    target = np.array(parse_hex_color(target_hex), dtype=np.float32)
+    out = np.array(base_rgb.convert("RGB"))
+    mask_arr = np.asarray(product_mask.convert("L"))
+    for start in range(0, out.shape[0], _ROWS):
+        base = out[start : start + _ROWS].astype(np.float32)
+        mask = (mask_arr[start : start + _ROWS].astype(np.float32) / 255.0)[..., None]
+        lum = (0.299 * base[..., 0] + 0.587 * base[..., 1] + 0.114 * base[..., 2]) / max(1.0, reference)
+        recolored = np.clip(target * np.clip(lum, 0.0, 1.15)[..., None], 0.0, 255.0)
+        out[start : start + _ROWS] = np.round(base * (1.0 - mask) + recolored * mask)
+    return Image.fromarray(out)
 
 
 def composite_mockup(
     template_id: str | TemplateAssets,
-    design_img: Image.Image | None,
+    design: Image.Image | list[ArtLayer] | None,
     options: RenderOptions | None = None,
 ) -> Image.Image:
-    """Execute the full non-destructive mockup compositing pipeline."""
+    """
+    Execute the full non-destructive mockup compositing pipeline.
+    `design` is one image placed by the options, a list of artwork layers, or None for the blank product.
+    """
     opts = options or RenderOptions()
     assets = (
         template_id
         if isinstance(template_id, TemplateAssets)
         else get_template_assets(template_id, size=opts.canvas_size)
     )
-    s = assets.base_rgb.size[0]
+    size = assets.base_rgb.size
+    out_w, out_h = size
 
     # 1. Product color recoloring (if requested and supported)
     base = assets.base_rgb
     if opts.product_color and assets.spec.supports_recolor:
-        base = recolor_product(base, assets.product_mask, opts.product_color)
+        base = recolor_product(base, assets.product_mask, opts.product_color, assets.recolor_reference)
 
-    if design_img is None:
+    if isinstance(design, Image.Image):
+        design = [
+            ArtLayer(
+                image=design,
+                fit=opts.fit,
+                align_x=opts.align_x,
+                align_y=opts.align_y,
+                scale=opts.scale,
+                rotation_deg=opts.rotation_deg,
+                offset_x=opts.offset_x,
+                offset_y=opts.offset_y,
+            )
+        ]
+    layers = [layer for layer in design or [] if layer.visible and layer.opacity > 0]
+    if not layers:
         return base.copy()
 
-    # 2. Prepare design in local placement coordinate frame
+    # 2. Flatten the artwork layers in the local frame of the placement surface
     quad: QuadPoints = opts.quad or assets.spec.default_quad
-    quad_px: list[Point2D] = [(p[0] * s, p[1] * s) for p in quad]
-
-    # Estimate local surface resolution from quad edge lengths
-    top_w = math.hypot(quad_px[1][0] - quad_px[0][0], quad_px[1][1] - quad_px[0][1])
-    bot_w = math.hypot(quad_px[2][0] - quad_px[3][0], quad_px[2][1] - quad_px[3][1])
-    left_h = math.hypot(quad_px[3][0] - quad_px[0][0], quad_px[3][1] - quad_px[0][1])
-    right_h = math.hypot(quad_px[2][0] - quad_px[1][0], quad_px[2][1] - quad_px[1][1])
-    local_w = max(64, int(round(max(top_w, bot_w))))
-    local_h = max(64, int(round(max(left_h, right_h))))
-
-    prepared = prepare_design_canvas(
-        design_img,
-        target_w=local_w,
-        target_h=local_h,
-        fit=opts.fit,
-        align_x=opts.align_x,
-        align_y=opts.align_y,
-        scale=opts.scale,
-        rotation_deg=opts.rotation_deg,
-        offset_x=opts.offset_x,
-        offset_y=opts.offset_y,
-    )
+    validate_quad(quad)
+    quad_px: list[Point2D] = [(p[0] * out_w, p[1] * out_h) for p in quad]
+    edges = [math.dist(quad_px[i], quad_px[(i + 1) % 4]) for i in range(4)]
+    local_w = max(64, int(round(max(edges[0], edges[2]))))
+    local_h = max(64, int(round(max(edges[1], edges[3]))))
+    surface = Image.new("RGBA", (local_w, local_h), (0, 0, 0, 0))
+    for layer in layers:
+        placed = prepare_design_canvas(
+            layer.image,
+            target_w=local_w,
+            target_h=local_h,
+            fit=layer.fit,
+            align_x=layer.align_x,
+            align_y=layer.align_y,
+            scale=layer.scale,
+            rotation_deg=layer.rotation_deg,
+            offset_x=layer.offset_x,
+            offset_y=layer.offset_y,
+        )
+        if layer.opacity < 1.0:
+            placed.putalpha(placed.getchannel("A").point(lambda a, o=layer.opacity: round(a * o)))
+        surface.alpha_composite(placed)
 
     # 3. Optional cylindrical curvature warp
     curvature = assets.spec.default_curvature if opts.curvature is None else opts.curvature
-    if abs(curvature) > 1e-3:
-        prepared = apply_cylindrical_warp(prepared, curvature)
+    surface = apply_cylindrical_warp(surface, curvature)
 
     # 4. 4-corner perspective homography warp into full canvas
-    warped = apply_perspective_warp(prepared, (s, s), quad_px)
+    warped = apply_perspective_warp(surface, size, quad_px)
 
     # 5. Displacement map remap (fabric folds / pillow puff)
-    scaled_disp = opts.displacement_strength * (s / 1200.0)
-    if abs(scaled_disp) > 1e-3:
-        warped = apply_displacement_map(warped, assets.displacement, scaled_disp)
+    if assets.spec.has_folds:
+        warped = apply_displacement_map(warped, assets.displacement, opts.displacement_strength * (max(size) / 1200.0))
 
-    # 6. Composite onto recolored base with placement mask + Multiply shadow + Screen highlight
-    base_arr = np.asarray(base.convert("RGB"), dtype=np.float32) / 255.0
-    warp_arr = np.asarray(warped.convert("RGBA"), dtype=np.float32) / 255.0
-    place_mask = np.asarray(assets.placement_mask.convert("L"), dtype=np.float32) / 255.0
-
-    alpha = np.clip(warp_arr[..., 3] * place_mask * max(0.0, min(1.0, opts.design_opacity)), 0.0, 1.0)[..., None]
-    design_rgb = warp_arr[..., :3]
-
-    # Fabric fold shadow (Multiply modulation)
+    # 6. Composite onto the base: placement mask, Multiply shadow, Screen highlight.
+    # All on premultiplied color: screen(color * shadow, hi) = color * shadow * (1 - hi) + hi.
+    out = np.array(base.convert("RGB"))
+    box = warped.getchannel("A").getbbox()
+    if box is None:
+        return Image.fromarray(out)
+    left, top, right, bottom = box
+    art = np.asarray(warped.convert("RGBa"))
+    place_mask = np.asarray(assets.placement_mask.convert("L"))
+    opacity = max(0.0, min(1.0, opts.design_opacity))
     shadow_strength = max(0.0, min(1.0, opts.shadow_opacity))
-    shadow_factor = (1.0 - shadow_strength) + shadow_strength * assets.shadow_map[..., None]
-    shaded_design = design_rgb * shadow_factor
-
-    # Specular / rim highlight (Screen blend)
     hi_strength = max(0.0, min(1.0, opts.highlight_opacity))
-    hi = np.clip(assets.highlight_map[..., None] * hi_strength, 0.0, 1.0)
-    shaded_design = 1.0 - (1.0 - shaded_design) * (1.0 - hi)
+    for start in range(top, bottom, _ROWS):
+        area = (slice(start, min(bottom, start + _ROWS)), slice(left, right))
+        cover = (place_mask[area].astype(np.float32) * (opacity / 255.0))[..., None]
+        alpha = art[area][..., 3:].astype(np.float32) / 255.0
+        shadow = 1.0 - shadow_strength * (1.0 - assets.shadow_map[area].astype(np.float32))[..., None]
+        hi = np.clip(assets.highlight_map[area].astype(np.float32) * hi_strength, 0.0, 1.0)[..., None]
+        shaded = art[area][..., :3].astype(np.float32) * shadow * (1.0 - hi) + 255.0 * hi * alpha
+        out[area] = np.clip(np.rint(out[area] * (1.0 - alpha * cover) + shaded * cover), 0, 255)
+    return Image.fromarray(out)
 
-    final_rgb = base_arr * (1.0 - alpha) + shaded_design * alpha
-    return Image.fromarray(np.clip(np.round(final_rgb * 255.0), 0, 255).astype(np.uint8), mode="RGB")
+
+def resolve_framing(framing: str, spec: TemplateSpec) -> str:
+    """Drawn templates have a plain backdrop that can be extended; photos are cropped unless asked otherwise."""
+    if framing == "auto":
+        return "crop" if spec.kind == "user" else "extend"
+    if framing not in ("crop", "extend"):
+        raise ValueError(f"Unknown framing '{framing}'.")
+    return framing
 
 
-def export_image_bytes(
-    img: Image.Image,
-    preset: ExportPreset,
-) -> bytes:
-    """Resize to preset dimensions (aspect-safe pad/crop) and encode PNG/JPEG/WEBP with DPI metadata."""
-    target_w, target_h = preset.width, preset.height
-    src_w, src_h = img.size
+def render_size_for(preset: ExportPreset, spec: TemplateSpec, framing: str) -> int:
+    """Long edge to render at so that the export is not an enlarged small picture."""
+    scales = (preset.width / spec.aspect, float(preset.height))  # Render height needed per direction
+    height = max(scales) if framing == "crop" else min(scales)
+    return max(200, min(spec.max_size, math.ceil(max(height, height * spec.aspect))))
 
-    if (src_w, src_h) != (target_w, target_h):
-        # Aspect-preserving cover crop so studio mockup fills Etsy/Shopify listing cleanly
-        scale = max(target_w / src_w, target_h / src_h)
-        new_w = max(target_w, int(round(src_w * scale)))
-        new_h = max(target_h, int(round(src_h * scale)))
-        resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        left = (new_w - target_w) // 2
-        top = (new_h - target_h) // 2
-        out_img = resized.crop((left, top, left + target_w, top + target_h))
-    else:
-        out_img = img
+
+def export_image_bytes(img: Image.Image, preset: ExportPreset, framing: str = "crop") -> bytes:
+    """Bring to the exact preset size and encode as PNG/JPEG/WebP with DPI metadata."""
+    target = (preset.width, preset.height)
+    out_img = img
+    if img.size != target:
+        ratios = (target[0] / img.width, target[1] / img.height)
+        scale = max(ratios) if framing == "crop" else min(ratios)
+        limit = max if framing == "crop" else min
+        new_size = tuple(limit(t, max(1, round(v * scale))) for t, v in zip(target, img.size))
+        out_img = img if new_size == img.size else img.resize(new_size, Image.Resampling.LANCZOS)
+        left, top = abs(new_size[0] - target[0]) // 2, abs(new_size[1] - target[1]) // 2
+        if framing == "crop":
+            out_img = out_img.crop((left, top, left + target[0], top + target[1]))
+        elif new_size != target:
+            rest = (target[0] - new_size[0] - left, target[1] - new_size[1] - top)
+            out_img = Image.fromarray(np.pad(np.asarray(out_img), ((top, rest[1]), (left, rest[0]), (0, 0)), mode="edge"))
 
     buf = io.BytesIO()
     fmt = preset.format.upper()
+    dpi = (preset.dpi, preset.dpi)
     if fmt == "PNG":
-        out_img.save(buf, format="PNG", dpi=(preset.dpi, preset.dpi), optimize=True)
+        out_img.save(buf, format="PNG", dpi=dpi)
     elif fmt == "JPEG":
-        out_img.convert("RGB").save(buf, format="JPEG", quality=preset.quality, dpi=(preset.dpi, preset.dpi), subsampling=0)
+        out_img.convert("RGB").save(buf, format="JPEG", quality=preset.quality, dpi=dpi, subsampling=0)
     elif fmt == "WEBP":
-        out_img.save(buf, format="WEBP", quality=preset.quality, method=4)
+        exif = Image.Exif()  # WebP has no DPI field of its own; EXIF carries it
+        exif[0x011A], exif[0x011B], exif[0x0128] = float(preset.dpi), float(preset.dpi), 2
+        out_img.save(buf, format="WEBP", quality=preset.quality, method=4, exif=exif)
     else:
         raise ValueError(f"Unsupported export format '{fmt}'.")
     return buf.getvalue()

@@ -1,13 +1,13 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "mockupforge"
-version = "1.0.0"
-description = "Offline product mockup generator with custom-drawn templates, 4-corner perspective homography, cylindrical warp, fabric displacement, color recoloring, and batch high-res export."
+dynamic = ["version"]
+description = "Offline product mockup studio: perspective, folds and light, templates from own photos, batch export."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "Pillow>=10.0.0",
@@ -21,6 +21,15 @@ dev = [
 
 [project.scripts]
 mockupforge = "mockupforge.server:main"
+
+[tool.setuptools]
+packages = ["mockupforge"]
+
+[tool.setuptools.package-data]
+mockupforge = ["web/*", "web/locales/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "mockupforge.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

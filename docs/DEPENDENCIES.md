@@ -1,7 +1,10 @@
-# MockupForge — Dependencies
+# Dependencies
 
-| Package | Version | License | Purpose |
+| Package | Version | License | Used for |
 |---|---|---|---|
-| `Pillow` | >=10.0.0 | MIT-CMU | Image decoding/encoding, perspective transform, Lanczos resize, DPI metadata |
-| `numpy` | >=1.26.0 | BSD-3-Clause | Linear homography solver, cylindrical & displacement remapping, recoloring |
-| `pytest` (dev) | >=8.0.0 | MIT | Pixel-level unit & HTTP integration tests |
+| Pillow | 10.0 or newer | MIT-CMU | reading and writing pictures, perspective, resizing |
+| NumPy | 1.26 or newer | BSD-3-Clause | pixel calculations, solving the perspective |
+| pytest (development) | 8.0 or newer | MIT | tests |
+| playwright-core (optional, development) | any recent | Apache-2.0 | `scripts/ui-check.mjs` |
+
+The web interface has no dependencies. None of these packages is part of the MockupForge ZIP.

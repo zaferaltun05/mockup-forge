@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 Point2D = tuple[float, float]
 QuadPoints = tuple[Point2D, Point2D, Point2D, Point2D]  # TL, TR, BR, BL (normalized 0..1)
@@ -35,7 +35,23 @@ class RenderOptions:
     highlight_opacity: float = 0.30  # 0..1
     design_opacity: float = 1.0  # 0..1
     product_color: str | None = None  # Hex e.g. "#1E3A5F" or None for template default
-    canvas_size: int = 1000  # Output base render square size before preset resize
+    canvas_size: int = 1000  # Long edge of the render in pixels, before the preset resize
+
+
+@dataclass
+class ArtLayer:
+    """One artwork on the placement surface. Layers are drawn in list order, first at the bottom."""
+
+    image: Any  # PIL.Image.Image; untyped so this module stays free of imaging imports
+    fit: Literal["contain", "cover", "stretch"] = "contain"
+    align_x: Literal["left", "center", "right"] = "center"
+    align_y: Literal["top", "center", "bottom"] = "center"
+    scale: float = 0.88
+    rotation_deg: float = 0.0
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    opacity: float = 1.0
+    visible: bool = True
 
 
 @dataclass
@@ -50,6 +66,10 @@ class TemplateSpec:
     supports_recolor: bool = True
     description_en: str = ""
     description_tr: str = ""
+    kind: Literal["builtin", "user"] = "builtin"
+    has_folds: bool = True  # False: the displacement control has nothing to act on
+    aspect: float = 1.0  # width / height
+    max_size: int = 3000  # Long edge that can be rendered without upscaling
 
 
 @dataclass
@@ -70,6 +90,7 @@ class BatchSummary:
     total: int
     completed: int
     failed: int
+    cancelled: bool = False
     items: list[BatchItemResult] = field(default_factory=list)
 
 
@@ -114,9 +135,9 @@ EXPORT_PRESETS: dict[str, ExportPreset] = {
         format="JPEG",
         quality=92,
     ),
-    "studio_4k": ExportPreset(
-        id="studio_4k",
-        name="High-Res 4K Print (3000×3000 · 300 DPI)",
+    "studio_square": ExportPreset(
+        id="studio_square",
+        name="Studio Square (3000×3000)",
         platform="Studio",
         width=3000,
         height=3000,
@@ -137,12 +158,12 @@ EXPORT_PRESETS: dict[str, ExportPreset] = {
 }
 
 COLOR_SWATCHES: list[dict[str, str]] = [
-    {"name": "Alabaster White", "hex": "#F3F1EC"},
-    {"name": "Obsidian Black", "hex": "#23252A"},
-    {"name": "Heather Slate", "hex": "#8D949E"},
-    {"name": "Navy Ink", "hex": "#1F3552"},
-    {"name": "Forest Sage", "hex": "#3B5947"},
-    {"name": "Terracotta Clay", "hex": "#B5563E"},
-    {"name": "Studio Ochre", "hex": "#C8922A"},
-    {"name": "Dusty Rose", "hex": "#C08289"},
+    {"name_en": "Alabaster White", "name_tr": "Kaymak Beyazı", "hex": "#F3F1EC"},
+    {"name_en": "Obsidian Black", "name_tr": "Obsidyen Siyahı", "hex": "#23252A"},
+    {"name_en": "Heather Slate", "name_tr": "Kırçıllı Gri", "hex": "#8D949E"},
+    {"name_en": "Navy Ink", "name_tr": "Lacivert", "hex": "#1F3552"},
+    {"name_en": "Forest Sage", "name_tr": "Orman Yeşili", "hex": "#3B5947"},
+    {"name_en": "Terracotta Clay", "name_tr": "Kiremit", "hex": "#B5563E"},
+    {"name_en": "Studio Ochre", "name_tr": "Hardal", "hex": "#C8922A"},
+    {"name_en": "Dusty Rose", "name_tr": "Gül Kurusu", "hex": "#C08289"},
 ]

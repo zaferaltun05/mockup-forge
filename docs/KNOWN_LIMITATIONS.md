@@ -1,5 +1,14 @@
-# MockupForge — Known Limitations
+# Known Limitations
 
-1. **Procedural Studio Templates:** The 5 built-in templates are procedurally drawn studio renders (no external stock photography) to guarantee 100% clean licensing. Custom user-imported `.mfpack` photo templates are planned for v1.1.
-2. **Maximum Input Resolution:** Uploaded images above 150 megapixels or 25 MB request payloads are rejected to protect memory stability.
-3. **WebP DPI Metadata:** PNG (`pHYs`) and JPEG (`JFIF`) embed exact physical DPI metadata (`300 DPI`); WebP exports store exact pixel dimensions without a separate DPI header.
+- **Python is required.** There is no stand-alone program file yet.
+- **The built-in templates are drawings**, not photographs. For photorealistic pictures use your own product photo.
+- **Drawn templates are rendered up to 3000 px.** Larger own sizes (up to 4000 px) are enlarged from that. Photo templates are never rendered larger than the photo; larger exports are enlarged.
+- **Saved photos are reduced** to 4096 px on the long side.
+- **One surface per template.** Artwork on two sides of a box needs two templates. Curved surfaces are cylinders; there is no free mesh.
+- **Masks have no brush.** Draw an outline or use a mask picture made elsewhere.
+- **Extending the background repeats the edge pixels.** This suits plain backdrops; with a photo, crop instead.
+- **Colors are treated as sRGB.** Embedded color profiles and CMYK profiles are not converted.
+- **Exports are opaque.** The product cannot be exported without its background.
+- **Limits:** pictures up to 40 MB and 80 megapixels, ten layers, 500 outputs per batch, one batch at a time.
+- **Settings of the studio are not saved.** Language, theme and own templates are.
+- **Tested** on Windows 11 with Python 3.14 and Microsoft Edge. Not tested: Linux, macOS, Firefox, Safari, a real phone, the GitHub Actions workflow.

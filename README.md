@@ -1,55 +1,60 @@
 # MockupForge
 
 <p align="center">
-  <img src="assets/logo.svg" alt="MockupForge Logo" width="120" height="120" />
+  <img src="mockupforge/web/logo.svg" alt="MockupForge logo" width="120" height="120" />
 </p>
 
-**MockupForge** is a 100% offline, non-destructive product mockup studio built with Python (**Pillow** + **NumPy**) and a lightweight **Atelier Photostudio** web UI. Upload transparent PNG designs, warp them onto custom-drawn product templates (T-Shirt, Ceramic Mug, Canvas Tote Bag, Angled Framed Poster, Throw Pillow) with 4-corner perspective homography, cylindrical curvature, fabric fold displacement, luminance-preserving product color recoloring, and batch high-resolution export for Etsy and Shopify.
+MockupForge places your artwork on product pictures: t-shirts, mugs, bags, posters, pillows, or **your own product photo**. It follows perspective, curves, folds and light, and renders whole series for Etsy and Shopify in one go. It runs on your computer with Python (Pillow, NumPy) and is used in the browser. Nothing is uploaded anywhere.
 
-- **Turkish documentation:** [README.tr.md](README.tr.md)
-- **User Guide:** [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
-- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Security Policy:** [SECURITY.md](SECURITY.md)
+[Türkçe](README.tr.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Security](SECURITY.md)
+
+![Studio with the t-shirt template](docs/screenshots/studio-light-en.png)
 
 ## Features
 
-- **5 Custom-Drawn Studio Product Templates:** Classic Cotton T-Shirt, Ceramic Coffee Mug, Canvas Tote Bag, Angled Framed Poster, and Square Throw Pillow—each generated procedurally with studio lighting, masks, displacement maps, and shading layers.
-- **4-Corner Perspective Homography & Interactive Handles:** Exact 8-parameter linear homography (`numpy.linalg.solve` + bicubic warp) with draggable brass-gold corner handles on canvas.
-- **Cylindrical Surface Warp & Fabric Fold Displacement:** Horizontal cylindrical projection for mugs/drinkware plus bilinear NumPy displacement map remapping and Multiply/Screen shadow & highlight compositing.
-- **Alignment, Scale, Rotation & PNG Transparency:** Full RGBA alpha preservation, `contain` / `cover` / `stretch` fit modes, 9-point alignment, scale, and rotation.
-- **Luminance-Preserving Product Recoloring:** Tint masked product bodies (8 built-in swatches) while keeping studio shadows, highlights, fabric folds, and backdrop pixels untouched.
-- **Before / After Split-Screen Curtain:** Real-time interactive slider comparing the blank product vs. final composited mockup.
-- **Batch Matrix & High-Res Export Presets:** Combine `N designs × M templates × K colors` into a single downloadable ZIP archive or output folder with Etsy (`2700×2025`, `2000×2000`), Shopify (`2048×2048`, `1600×2000`), and 4K (`3000×3000`) presets with embedded `300 DPI` PNG/JPEG metadata.
-- **Bilingual & Dual Theme:** Complete **English** and **Turkish** UI (100% key parity test) and **Light (Cyclorama Daylight)** / **Dark (Darkroom Slate)** themes.
+- **Five drawn product templates**: t-shirt, mug, tote bag, framed poster, pillow.
+- **Templates from your own photos**: mark the surface, add a mask (draw an outline or use a picture), and the folds and light are read from the photo. Templates can be shared as `.mfpack` files.
+- **Surface fitting**: four draggable corners (mouse, touch, keyboard), cylinder curve, displacement along folds.
+- **Artwork layers**: up to ten, with order, visibility, opacity, fit, alignment, scale, rotation and shift. PNG transparency is kept.
+- **Product color and light**: recoloring that keeps folds and shadows, separate shadow and highlight on the artwork, before/after slider.
+- **Batch matrix**: designs × templates × colors into one ZIP, with progress, cancel and an error list.
+- **Output**: presets for Etsy and Shopify, or your own size (200–4000 px), DPI and quality, as PNG, JPEG or WebP. If the proportions differ, the background is extended or the picture is cropped.
+- **English and Turkish**, light and dark theme.
 
-## Screenshots
-
-| Mockup Studio (Light · EN · T-Shirt) | Mockup Studio (Dark · TR · Mug) |
+| Own template from a photo | Batch matrix (Turkish, dark) |
 |---|---|
-| ![MockupForge Light EN](docs/screenshots/studio-light-en.png) | ![MockupForge Dark TR](docs/screenshots/studio-dark-tr.png) |
+| ![Making a template](docs/screenshots/my-templates-light-en.png) | ![Batch matrix](docs/screenshots/batch-dark-tr.png) |
 
-| Angled 3D Perspective Poster |
-|---|
-| ![MockupForge Poster](docs/screenshots/studio-poster-perspective.png) |
+| Mug (Turkish, dark) | Poster in perspective |
+|---|---|
+| ![Mug](docs/screenshots/studio-dark-tr.png) | ![Poster](docs/screenshots/studio-poster-perspective.png) |
 
-## Quick Start
+## Start
+
+You need [Python](https://www.python.org/downloads/) 3.11 or newer.
+
+**Windows:** unpack the ZIP and open `start-mockupforge.cmd`. If Pillow or NumPy is missing, it asks before downloading them once from pypi.org.
+
+**Any system:**
 
 ```bash
 pip install -r requirements.txt
-python -m mockupforge.server
-```
-Open `http://127.0.0.1:47850` in your browser.
-
-### Run Pixel-Level & API Tests
-```bash
-python -m pytest -v
+python -m mockupforge.server --open
 ```
 
-### Build Portable Package
+The studio opens at `http://127.0.0.1:47850`. Use `--port` if that port is taken.
+
+## Development
+
 ```bash
-python scripts/package.py
+pip install -r requirements.txt pytest
+python -m pytest                  # pixel, template, batch and HTTP tests
+python scripts/package.py         # releases/v1.0.0/*.zip and SHA256SUMS.txt
+python scripts/smoke_package.py   # starts that ZIP from an empty folder
 ```
+
+`scripts/ui-check.mjs` drives the interface in Microsoft Edge; its first lines say how to run it.
 
 ## License
 
-MIT — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
