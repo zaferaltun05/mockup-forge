@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MockupForge — Offline Product Mockup Studio</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/logo.svg" alt="MockupForge logo" />
+          <div>
+            <div class="brand-title" data-i18n="app.name">MockupForge</div>
+            <div class="brand-sub" data-i18n="app.tagline">Offline Product Mockup Studio</div>
+          </div>
+        </div>
+
+        <nav class="nav-tabs" aria-label="Primary navigation">
+          <button type="button" class="nav-tab active" data-tab="studio" data-i18n="nav.studio">Mockup Studio</button>
+          <button type="button" class="nav-tab" data-tab="batch" data-i18n="nav.batch">Batch Matrix</button>
+        </nav>
+
+        <div class="topbar-right">
+          <span class="pill mono" data-i18n="status.offline">100% Offline · 127.0.0.1</span>
+          <button type="button" id="btn-lang" class="btn btn-sm">TR</button>
+          <button type="button" id="btn-theme" class="btn btn-sm" data-i18n="theme.dark">Dark</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <!-- STUDIO VIEW -->
+        <section id="view-studio" class="studio-layout">
+          <aside class="panel">
+            <h2 class="panel-title" data-i18n="studio.templates">Product Templates</h2>
+            <div id="template-list" class="template-grid"></div>
+
+            <hr class="divider" />
+
+            <h3 class="panel-title" data-i18n="studio.design">PNG Design Artwork</h3>
+            <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px">
+              <button type="button" id="btn-upload-design" class="btn btn-primary" data-i18n="studio.uploadPng">
+                Upload PNG Design
+              </button>
+              <input type="file" id="input-design-file" accept="image/png,image/webp,image/jpeg" hidden />
+              <button type="button" id="btn-sample-design" class="btn btn-sm" data-i18n="studio.useSample">
+                Use Built-in Emblem
+              </button>
+              <div id="design-filename" class="panel-sub mono">sample-emblem.png</div>
+            </div>
+          </aside>
+
+          <section class="panel stage-panel">
+            <div class="stage-toolbar">
+              <label class="toggle-label">
+                <input type="checkbox" id="chk-handles" checked />
+                <span data-i18n="studio.showHandles">Show Perspective Handles</span>
+              </label>
+              <label class="toggle-label">
+                <span data-i18n="studio.beforeAfter">Before / After Split</span>
+                <input type="range" id="rng-split" min="0" max="100" value="100" />
+              </label>
+              <button type="button" id="btn-reset-quad" class="btn btn-sm" data-i18n="studio.resetQuad">
+                Reset Corners
+              </button>
+            </div>
+
+            <div class="canvas-stage" id="canvas-stage">
+              <canvas id="stage-canvas" width="800" height="800"></canvas>
+            </div>
+          </section>
+
+          <aside class="panel">
+            <h2 class="panel-title" data-i18n="studio.inspector">Surface & Lighting Controls</h2>
+
+            <div class="field" style="margin-top: 12px">
+              <label data-i18n="studio.productColor">Product Color Swatch</label>
+              <div id="swatch-row" class="swatch-row"></div>
+            </div>
+
+            <div class="row-2">
+              <div class="field">
+                <label for="sel-fit" data-i18n="studio.fitMode">Fit Mode</label>
+                <select id="sel-fit" class="select">
+                  <option value="contain" data-i18n="studio.fitContain">Contain</option>
+                  <option value="cover" data-i18n="studio.fitCover">Cover</option>
+                  <option value="stretch" data-i18n="studio.fitStretch">Stretch</option>
+                </select>
+              </div>
+              <div class="field">
+                <label data-i18n="studio.align">Alignment (H / V)</label>
+                <div style="display: flex; gap: 4px">
+                  <select id="sel-align-x" class="select">
+                    <option value="left">L</option>
+                    <option value="center" selected>C</option>
+                    <option value="right">R</option>
+                  </select>
+                  <select id="sel-align-y" class="select">
+                    <option value="top">T</option>
+                    <option value="center" selected>C</option>
+                    <option value="bottom">B</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label><span data-i18n="studio.scale">Scale</span> <span id="val-scale" class="mono">88%</span></label>
+              <input type="range" id="rng-scale" min="25" max="160" value="88" />
+            </div>
+
+            <div class="field">
+              <label><span data-i18n="studio.rotation">Rotation</span> <span id="val-rot" class="mono">0°</span></label>
+              <input type="range" id="rng-rot" min="-180" max="180" value="0" />
+            </div>
+
+            <div class="field">
+              <label><span data-i18n="studio.curvature">Cylindrical Curve</span> <span id="val-curve" class="mono">0.00</span></label>
+              <input type="range" id="rng-curve" min="0" max="60" value="0" />
+            </div>
+
+            <div class="field">
+              <label><span data-i18n="studio.displacement">Fabric Fold Displacement</span> <span id="val-disp" class="mono">8 px</span></label>
+              <input type="range" id="rng-disp" min="0" max="24" value="8" />
+            </div>
+
+            <div class="row-2">
+              <div class="field">
+                <label><span data-i18n="studio.shadow">Shadow</span> <span id="val-shadow" class="mono">55%</span></label>
+                <input type="range" id="rng-shadow" min="0" max="100" value="55" />
+              </div>
+              <div class="field">
+                <label><span data-i18n="studio.highlight">Highlight</span> <span id="val-hi" class="mono">30%</span></label>
+                <input type="range" id="rng-hi" min="0" max="100" value="30" />
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <div class="field">
+              <label for="sel-preset" data-i18n="studio.exportPreset">High-Res Export Preset</label>
+              <select id="sel-preset" class="select"></select>
+            </div>
+            <button type="button" id="btn-export" class="btn btn-primary" style="width: 100%" data-i18n="studio.exportBtn">
+              Download High-Res Mockup
+            </button>
+          </aside>
+        </section>
+
+        <!-- BATCH VIEW -->
+        <section id="view-batch" class="panel" style="display: none">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title" data-i18n="batch.title">Batch Matrix Generator</h2>
+              <p class="panel-sub" data-i18n="batch.subtitle">
+                Combine multiple PNG designs × product templates × color variants into one high-resolution ZIP export.
+              </p>
+            </div>
+            <button type="button" id="btn-batch-run" class="btn btn-primary" data-i18n="batch.generate">
+              Generate Batch ZIP
+            </button>
+          </div>
+
+          <div class="batch-grid">
+            <div class="batch-card">
+              <h3 class="panel-title" data-i18n="batch.addDesigns">Add PNG Designs</h3>
+              <input type="file" id="input-batch-files" accept="image/png,image/webp,image/jpeg" multiple style="margin-top: 10px" />
+              <div id="batch-design-list" class="panel-sub" style="margin-top: 10px" data-i18n="batch.noDesigns">
+                Using built-in sample emblem.
+              </div>
+            </div>
+
+            <div class="batch-card">
+              <h3 class="panel-title" data-i18n="batch.selectTemplates">Select Templates</h3>
+              <div id="batch-template-checks" class="check-list"></div>
+            </div>
+
+            <div class="batch-card">
+              <h3 class="panel-title" data-i18n="batch.selectColors">Select Color Variants</h3>
+              <div id="batch-color-checks" class="check-list"></div>
+            </div>
+          </div>
+
+          <div class="batch-footer">
+            <div class="field" style="margin: 0; min-width: 280px">
+              <label for="sel-batch-preset" data-i18n="batch.preset">Output Preset</label>
+              <select id="sel-batch-preset" class="select"></select>
+            </div>
+            <div class="pill mono">
+              <span data-i18n="batch.summary">Total outputs</span>: <strong id="batch-count">1</strong>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

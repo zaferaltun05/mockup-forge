@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="#141312" stroke="#312F2B" stroke-width="6"/>
+  <!-- Studio viewfinder crop brackets -->
+  <path d="M48 86 V48 H86" stroke="#A8A29E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M170 48 H208 V86" stroke="#A8A29E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 170 V208 H86" stroke="#A8A29E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M170 208 H208 V170" stroke="#C8922A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Perspective warped canvas square -->
+  <polygon points="78,76 178,66 188,176 70,186" fill="#262420" stroke="#F5F3EF" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Fabric crease / fold highlight in Studio Brass Gold -->
+  <path d="M76 142 C112 124, 148 144, 184 118" stroke="#C8922A" stroke-width="7" stroke-linecap="round"/>
+  <!-- 4 perspective control handles -->
+  <circle cx="78" cy="76" r="8" fill="#C8922A"/>
+  <circle cx="178" cy="66" r="8" fill="#C8922A"/>
+  <circle cx="188" cy="176" r="8" fill="#C8922A"/>
+  <circle cx="70" cy="186" r="8" fill="#C8922A"/>
+</svg>
