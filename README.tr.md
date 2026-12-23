@@ -51,6 +51,10 @@ python scripts/smoke_package.py   # bu ZIP'i boş bir klasörden başlatır
 
 `scripts/ui-check.mjs` arayüzü Microsoft Edge'de dener; nasıl çalıştırılacağı ilk satırlarında yazar.
 
+## Nasıl geliştirildi?
+
+MockupForge, insan yönlendirmesiyle yapay zekâ kodlama ajanları (Claude Code ve Antigravity) kullanılarak geliştirildi. İnceleme notları: [docs/REVIEW.md](docs/REVIEW.md).
+
 ## Lisans
 
 MIT; bkz. [LICENSE](LICENSE) ve [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

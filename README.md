@@ -55,6 +55,10 @@ python scripts/smoke_package.py   # starts that ZIP from an empty folder
 
 `scripts/ui-check.mjs` drives the interface in Microsoft Edge; its first lines say how to run it.
 
+## How it was made
+
+MockupForge was developed with AI coding agents (Claude Code and Antigravity) under human direction. The review notes are in [docs/REVIEW.md](docs/REVIEW.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
