@@ -9,10 +9,10 @@ if errorlevel 1 (
 )
 set "PY=python"
 if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
-"%PY%" -c "import sys, PIL, numpy; sys.exit(sys.version_info < (3, 11))" >nul 2>nul
+"%PY%" -c "import sys, PIL, numpy; sys.exit(sys.version_info < (3, 11) or int(PIL.__version__.split('.')[0]) < 13)" >nul 2>nul
 if not errorlevel 1 goto start
 
-echo MockupForge needs Python 3.11+ with Pillow and NumPy.
+echo MockupForge needs Python 3.11+ with Pillow 13+ and NumPy.
 echo They can be downloaded once from pypi.org into the folder ".venv" next to this file.
 choice /c YN /m "Download them now"
 if errorlevel 2 exit /b 1

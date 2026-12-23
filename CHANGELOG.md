@@ -11,4 +11,5 @@ First version.
 - Batch matrix as ZIP with progress, cancel and error list.
 - Presets for Etsy and Shopify, own size, DPI and quality; PNG, JPEG and WebP.
 - English and Turkish interface, light and dark theme, keyboard control of the corners.
+- Pillow 13 or newer is required, because older versions have known security problems with crafted pictures.
 - Windows launcher, package and smoke test, CI workflow.
