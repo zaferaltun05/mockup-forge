@@ -31,6 +31,8 @@ MockupForge places your artwork on product pictures: t-shirts, mugs, bags, poste
 
 ## Start
 
+**Download:** the portable ZIP and its `SHA256SUMS.txt` are on the [releases page](https://github.com/zaferaltun05/mockup-forge/releases/latest).
+
 You need [Python](https://www.python.org/downloads/) 3.11 or newer.
 
 **Windows:** unpack the ZIP and open `start-mockupforge.cmd`. If Pillow or NumPy is missing, it asks before downloading them once from pypi.org.

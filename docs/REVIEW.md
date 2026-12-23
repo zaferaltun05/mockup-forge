@@ -69,3 +69,11 @@ real product photos: the photo templates were checked with generated pictures.
 
 See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Compared with the planning document, a free mesh for curved surfaces, a
 mask brush, exports without background, template search and undo are not included.
+
+## Release audit, 2026-12-23
+
+By claude-2 before the first publication: malformed values were sent to every route of the running program, and the package,
+the dependencies and the Git history were checked. Found and fixed, each with a test that fails on the old code:
+
+- A damaged `.mfpack` file (broken compressed data, or a manifest nested too deeply) ended in an internal error.
+- *Cancel* was answered before the request had been read completely; Windows could then drop the answer.

@@ -1,6 +1,6 @@
 # MockupForge — Publish & Portfolio Metadata
 
-- **Repository Name:** `mockupforge`
+- **Repository:** [mockup-forge](https://github.com/zaferaltun05/mockup-forge)
 - **Short Description (EN):** Offline product mockup studio in Python (Pillow + NumPy) with perspective, folds and light, templates from own photos, and Etsy/Shopify batch export.
 - **Short Description (TR):** Perspektif, kıvrım ve ışığa uyan, kendi fotoğrafından şablon yapan, Etsy/Shopify için toplu çıktı alan çevrimdışı Python ürün mockup stüdyosu.
 - **GitHub Topics:** `mockup-generator`, `pillow`, `numpy`, `python`, `image-processing`, `perspective-transform`, `ecommerce`, `etsy`, `shopify`, `local-first`
@@ -19,5 +19,8 @@ MockupForge is an offline mockup studio in Python. It fits artwork to product pi
 ## Resume / Job Application Bullet
 - Built MockupForge (Python, NumPy, Pillow, HTML5 Canvas), an offline mockup studio with perspective and fold-aware artwork placement, templates generated from product photos and cancellable batch rendering, covered by pixel, HTTP and browser tests.
 
-## Before publishing
-- No remote, push or release exists yet. Run the CI workflow once on GitHub before adding a status badge.
+## Making a release
+
+1. `python -m pytest`, `python scripts/package.py`, `python scripts/smoke_package.py`
+2. Push to `main` and wait until the GitHub Actions run is green.
+3. Create the tag and the release, and attach the ZIP and `SHA256SUMS.txt` from `releases/v<version>/`.

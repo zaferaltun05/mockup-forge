@@ -13,3 +13,7 @@ First version.
 - English and Turkish interface, light and dark theme, keyboard control of the corners.
 - Pillow 13 or newer is required, because older versions have known security problems with crafted pictures.
 - Windows launcher, package and smoke test, CI workflow.
+
+### Fixed before the first release
+- A damaged `.mfpack` file ended in an internal error instead of a message.
+- On Windows the answer to *Cancel* of a batch could be lost.

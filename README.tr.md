@@ -27,6 +27,8 @@ MockupForge tasarımlarınızı ürün görsellerine yerleştirir: tişört, kup
 
 ## Başlatma
 
+**İndirme:** Taşınabilir ZIP ve `SHA256SUMS.txt` dosyası [sürümler sayfasında](https://github.com/zaferaltun05/mockup-forge/releases/latest).
+
 [Python](https://www.python.org/downloads/) 3.11 veya daha yenisi gerekir.
 
 **Windows:** ZIP'i açın ve `start-mockupforge.cmd` dosyasını çalıştırın. Pillow veya NumPy eksikse, pypi.org'dan bir kez indirmeden önce size sorar.

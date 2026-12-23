@@ -435,6 +435,7 @@ class MockupForgeHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, self.server.jobs.state(job_id))
 
     def _batch_cancel(self, job_id: str) -> None:
+        self._read_json()  # Unread data would make Windows reset the connection before the answer arrives
         self._send_json(HTTPStatus.OK, self.server.jobs.cancel(job_id))
 
     def _batch_download(self, job_id: str) -> None:

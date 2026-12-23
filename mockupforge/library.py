@@ -8,6 +8,7 @@ from collections import OrderedDict
 from dataclasses import asdict
 import io
 import json
+from lzma import LZMAError
 import math
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import shutil
 import threading
 from typing import Any
 import zipfile
+import zlib
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -298,11 +300,12 @@ class TemplateLibrary:
                 if sum(info.file_size for info in infos.values()) > MAX_PACK_BYTES:
                     raise ValueError("pack_too_large")
                 files = {name: zf.read(info) for name, info in infos.items()}
-        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as exc:
+        # Damaged data is reported by zipfile or by the decompressor of the entry (zlib, bz2 as OSError, lzma).
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error, LZMAError) as exc:
             raise ValueError("bad_pack") from exc
         try:
             manifest = json.loads(files["manifest.json"].decode("utf-8"))
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError("bad_pack") from exc
         if not isinstance(manifest, dict) or manifest.get("format") != PACK_FORMAT:
             raise ValueError("bad_pack")
