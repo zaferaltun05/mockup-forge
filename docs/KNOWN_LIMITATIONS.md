@@ -11,4 +11,4 @@
 - **Exports are opaque.** The product cannot be exported without its background.
 - **Limits:** pictures up to 40 MB and 80 megapixels, ten layers, 500 outputs per batch, one batch at a time.
 - **Settings of the studio are not saved.** Language, theme and own templates are.
-- **Tested** on Windows 11 with Python 3.14 and Microsoft Edge. Not tested: Linux, macOS, Firefox, Safari, a real phone, the GitHub Actions workflow.
+- **Tested** on Windows 11 with Python 3.14 and Microsoft Edge. GitHub Actions runs the automatic tests on Windows and Ubuntu with Python 3.11 and 3.14, without the interface check. Not tested: the interface on Linux, macOS, Firefox, Safari, a real phone.
